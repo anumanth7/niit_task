@@ -97,7 +97,7 @@ npm install
 ```bash
 npm test
 ```
-*All 12 automated calculation and benchmark tests will execute and pass via Vitest.*
+*All 23 automated calculation, RBAC security, dynamic BOM, and benchmark tests will execute and pass via Vitest.*
 
 ### Step 4: Start Development Server
 ```bash

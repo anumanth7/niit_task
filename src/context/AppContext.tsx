@@ -36,6 +36,8 @@ import {
   calculateGST,
   checkStockAvailability,
   calculateOutstandingBalance,
+  validateCustomerSalesmanAssignment,
+  validatePaymentAllocation,
 } from '../lib/calculations';
 
 interface AppContextType {
@@ -68,7 +70,9 @@ interface AppContextType {
   // Business Transactions
   recordPurchase: (data: {
     supplierId: string;
-    rawMaterialId: string;
+    itemType?: 'RAW_MATERIAL' | 'PACKAGING';
+    rawMaterialId?: string;
+    itemId?: string;
     quantity: number;
     unitRate: number;
     purchaseNumber?: string;
@@ -263,96 +267,183 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // =========================================================================
-  // TRANSACTION 1: RECORD PURCHASE (STEP 1)
+  // TRANSACTION 1: RECORD PURCHASE (STEP 1) - SUPPORTS RAW_MATERIAL & PACKAGING
   // =========================================================================
   const recordPurchase = (data: {
     supplierId: string;
-    rawMaterialId: string;
+    itemType?: 'RAW_MATERIAL' | 'PACKAGING';
+    rawMaterialId?: string;
+    itemId?: string;
     quantity: number;
     unitRate: number;
     purchaseNumber?: string;
   }) => {
-    const rm = rawMaterials.find((r) => r.id === data.rawMaterialId);
+    const targetItemId = data.itemId || data.rawMaterialId;
     const supplier = suppliers.find((s) => s.id === data.supplierId);
-    if (!rm || !supplier) {
-      return { success: false, message: 'Invalid raw material or supplier' };
+    if (!supplier || !targetItemId) {
+      return { success: false, message: 'Invalid supplier or item specified' };
     }
 
+    const rm = rawMaterials.find((r) => r.id === targetItemId);
+    const pkg = packagingMaterials.find((p) => p.id === targetItemId);
+
+    const isPackaging = data.itemType === 'PACKAGING' || (!rm && !!pkg);
     const purchaseNumber = data.purchaseNumber || `PO-2026-${String(purchases.length + 1).padStart(3, '0')}`;
     const taxableAmount = Number((data.quantity * data.unitRate).toFixed(2));
     const gstRate = 5.0; // Benchmark standard
     const gstAmount = Number(((taxableAmount * gstRate) / 100).toFixed(2));
     const grandTotal = Number((taxableAmount + gstAmount).toFixed(2));
 
-    const wacResult = calculateWeightedAverageCost(
-      rm.currentStock,
-      rm.weightedAvgCost,
-      data.quantity,
-      data.unitRate
-    );
-
-    const updatedRawMaterials = rawMaterials.map((item) => {
-      if (item.id === rm.id) {
-        return {
-          ...item,
-          currentStock: wacResult.newStock,
-          weightedAvgCost: wacResult.newRate,
-        };
+    if (isPackaging) {
+      if (!pkg) {
+        return { success: false, message: 'Packaging material not found' };
       }
-      return item;
-    });
 
-    const newPurchase: Purchase = {
-      id: `purch-${Date.now()}`,
-      purchaseNumber,
-      supplierId: supplier.id,
-      supplierName: supplier.name,
-      purchaseDate: new Date().toISOString().split('T')[0],
-      taxableAmount,
-      gstAmount,
-      grandTotal,
-      status: 'COMPLETED',
-      createdBy: currentUser.fullName,
-      items: [
-        {
-          id: `pi-${Date.now()}`,
-          itemType: 'RAW_MATERIAL',
-          itemId: rm.id,
-          itemName: rm.name,
-          quantity: data.quantity,
-          unit: rm.unit,
-          unitRate: data.unitRate,
-          taxableAmount,
-          gstRate,
-          totalAmount: grandTotal,
-        },
-      ],
-    };
+      const updatedPackagingMaterials = packagingMaterials.map((item) => {
+        if (item.id === pkg.id) {
+          return {
+            ...item,
+            currentStock: item.currentStock + data.quantity,
+          };
+        }
+        return item;
+      });
 
-    const ledgerEntry: StockLedgerEntry = {
-      id: `ledg-${Date.now()}`,
-      transactionId: purchaseNumber,
-      transactionType: 'PURCHASE_RECEIPT',
-      itemType: 'RAW_MATERIAL',
-      itemId: rm.id,
-      itemName: rm.name,
-      qtyIn: data.quantity,
-      qtyOut: 0,
-      unit: rm.unit,
-      unitRate: data.unitRate,
-      totalValue: taxableAmount,
-      resultingBalance: wacResult.newStock,
-      referenceDocument: `Purchase Invoice ${purchaseNumber}`,
-      createdByName: currentUser.fullName,
-      createdAt: new Date().toISOString(),
-    };
+      const newStock = pkg.currentStock + data.quantity;
+      const newPurchase: Purchase = {
+        id: `purch-${Date.now()}`,
+        purchaseNumber,
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        purchaseDate: new Date().toISOString().split('T')[0],
+        taxableAmount,
+        gstAmount,
+        grandTotal,
+        status: 'COMPLETED',
+        createdBy: currentUser.fullName,
+        items: [
+          {
+            id: `pi-${Date.now()}`,
+            itemType: 'PACKAGING',
+            itemId: pkg.id,
+            itemName: pkg.name,
+            quantity: data.quantity,
+            unit: pkg.unit,
+            unitRate: data.unitRate,
+            taxableAmount,
+            gstRate,
+            totalAmount: grandTotal,
+          },
+        ],
+      };
 
-    setRawMaterials(updatedRawMaterials);
-    setPurchases((prev) => [newPurchase, ...prev]);
-    setStockLedger((prev) => [ledgerEntry, ...prev]);
-    addAuditLog('PURCHASE', newPurchase.id, 'CREATE', `Recorded purchase of ${data.quantity} ${rm.unit} ${rm.name} at ₹${data.unitRate}/${rm.unit}`);
+      const ledgerEntry: StockLedgerEntry = {
+        id: `ledg-${Date.now()}`,
+        transactionId: purchaseNumber,
+        transactionType: 'PURCHASE_RECEIPT',
+        itemType: 'PACKAGING',
+        itemId: pkg.id,
+        itemName: pkg.name,
+        qtyIn: data.quantity,
+        qtyOut: 0,
+        unit: pkg.unit,
+        unitRate: data.unitRate,
+        totalValue: taxableAmount,
+        resultingBalance: newStock,
+        referenceDocument: `Purchase Invoice ${purchaseNumber}`,
+        createdByName: currentUser.fullName,
+        createdAt: new Date().toISOString(),
+      };
 
-    return { success: true, message: `Purchase ${purchaseNumber} posted successfully. Stock: ${wacResult.newStock} ${rm.unit}, WAC: ₹${wacResult.newRate}/${rm.unit}`, purchase: newPurchase };
+      setPackagingMaterials(updatedPackagingMaterials);
+      setPurchases((prev) => [newPurchase, ...prev]);
+      setStockLedger((prev) => [ledgerEntry, ...prev]);
+      addAuditLog('PURCHASE', newPurchase.id, 'CREATE', `Recorded purchase of ${data.quantity} ${pkg.unit} ${pkg.name} at ₹${data.unitRate}/${pkg.unit}`);
+
+      return {
+        success: true,
+        message: `Packaging Purchase ${purchaseNumber} posted successfully. Stock: ${newStock} ${pkg.unit}`,
+        purchase: newPurchase,
+      };
+    } else {
+      if (!rm) {
+        return { success: false, message: 'Raw material not found' };
+      }
+
+      const wacResult = calculateWeightedAverageCost(
+        rm.currentStock,
+        rm.weightedAvgCost,
+        data.quantity,
+        data.unitRate
+      );
+
+      const updatedRawMaterials = rawMaterials.map((item) => {
+        if (item.id === rm.id) {
+          return {
+            ...item,
+            currentStock: wacResult.newStock,
+            weightedAvgCost: wacResult.newRate,
+          };
+        }
+        return item;
+      });
+
+      const newPurchase: Purchase = {
+        id: `purch-${Date.now()}`,
+        purchaseNumber,
+        supplierId: supplier.id,
+        supplierName: supplier.name,
+        purchaseDate: new Date().toISOString().split('T')[0],
+        taxableAmount,
+        gstAmount,
+        grandTotal,
+        status: 'COMPLETED',
+        createdBy: currentUser.fullName,
+        items: [
+          {
+            id: `pi-${Date.now()}`,
+            itemType: 'RAW_MATERIAL',
+            itemId: rm.id,
+            itemName: rm.name,
+            quantity: data.quantity,
+            unit: rm.unit,
+            unitRate: data.unitRate,
+            taxableAmount,
+            gstRate,
+            totalAmount: grandTotal,
+          },
+        ],
+      };
+
+      const ledgerEntry: StockLedgerEntry = {
+        id: `ledg-${Date.now()}`,
+        transactionId: purchaseNumber,
+        transactionType: 'PURCHASE_RECEIPT',
+        itemType: 'RAW_MATERIAL',
+        itemId: rm.id,
+        itemName: rm.name,
+        qtyIn: data.quantity,
+        qtyOut: 0,
+        unit: rm.unit,
+        unitRate: data.unitRate,
+        totalValue: taxableAmount,
+        resultingBalance: wacResult.newStock,
+        referenceDocument: `Purchase Invoice ${purchaseNumber}`,
+        createdByName: currentUser.fullName,
+        createdAt: new Date().toISOString(),
+      };
+
+      setRawMaterials(updatedRawMaterials);
+      setPurchases((prev) => [newPurchase, ...prev]);
+      setStockLedger((prev) => [ledgerEntry, ...prev]);
+      addAuditLog('PURCHASE', newPurchase.id, 'CREATE', `Recorded purchase of ${data.quantity} ${rm.unit} ${rm.name} at ₹${data.unitRate}/${rm.unit}`);
+
+      return {
+        success: true,
+        message: `Purchase ${purchaseNumber} posted successfully. Stock: ${wacResult.newStock} ${rm.unit}, WAC: ₹${wacResult.newRate}/${rm.unit}`,
+        purchase: newPurchase,
+      };
+    }
   };
 
   // =========================================================================
@@ -649,6 +740,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const product = products.find((p) => p.id === data.productId);
     if (!customer || !product) {
       return { success: false, message: 'Invalid customer or product selected' };
+    }
+
+    // Role-based customer assignment validation for Salesman
+    const assignmentCheck = validateCustomerSalesmanAssignment(
+      currentUser.role.toUpperCase(),
+      currentUser.id,
+      customer.assignedSalesmanId
+    );
+    if (!assignmentCheck.isValid) {
+      return { success: false, message: assignmentCheck.message || 'Unauthorized salesman' };
     }
 
     const isInterstate = customer.state.trim().toLowerCase() !== 'tamil nadu';
@@ -1038,6 +1139,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const invoice = invoices.find((i) => i.id === data.invoiceId);
     if (!customer || !invoice) {
       return { success: false, message: 'Invalid customer or invoice' };
+    }
+
+    // Payment allocation validation
+    const allocCheck = validatePaymentAllocation(data.amount, invoice.balanceAmount);
+    if (!allocCheck.isValid) {
+      return { success: false, message: allocCheck.message || 'Invalid payment allocation' };
     }
 
     const paymentNumber = `PAY-2026-${String(payments.length + 1).padStart(3, '0')}`;

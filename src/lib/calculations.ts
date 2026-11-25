@@ -310,6 +310,9 @@ export function checkStockAvailability(requestedQty: number, availableQty: numbe
     availableQty,
     requestedQty,
     shortageQty,
+    message: isSufficient
+      ? `Stock sufficient (${availableQty} available)`
+      : `Insufficient stock: Shortage of ${shortageQty} units (Requested: ${requestedQty}, Available: ${availableQty})`,
   };
 }
 
@@ -337,3 +340,157 @@ export function getAgingBucket(invoiceDateStr: string, asOfDateStr?: string): '0
   if (diffDays <= 90) return '61-90';
   return '90+';
 }
+
+// =========================================================================
+// DYNAMIC BILL OF MATERIALS (BOM) ENGINE (Section 4.4 of Problem Statement)
+// Dynamic component variance, batch scaling, and multi-product calculation
+// =========================================================================
+
+export interface DynamicBOMItem {
+  id: string;
+  name: string;
+  type: 'RAW_MATERIAL' | 'PACKAGING';
+  standardQty: number; // per standard batch
+  unit: string;
+  unitCost: number; // current WAC or standard cost
+}
+
+export interface DynamicBOMParams {
+  bomVersion: string;
+  standardBatchSize: number;
+  expectedOutput: number;
+  tolerancePct: number;
+  requestedBatchSize: number;
+  actualGoodOutput: number;
+  items: DynamicBOMItem[];
+  actualIssues: { [itemId: string]: number };
+  damagedPackagingCost?: number;
+  cartonsCost?: number;
+  labourCost: number;
+  powerGasCost: number;
+  sellingPrice: number;
+}
+
+export interface DynamicBOMResult {
+  scalingFactor: number;
+  expectedOutputScaled: number;
+  yieldVariancePct: number;
+  isYieldFlagged: boolean;
+  componentVariances: {
+    itemId: string;
+    name: string;
+    plannedQty: number;
+    actualQty: number;
+    unit: string;
+    varianceQty: number;
+    variancePct: number;
+    isFlagged: boolean;
+    totalCost: number;
+  }[];
+  rawMaterialCost: number;
+  packagingCost: number;
+  overheadsCost: number;
+  totalProductionCost: number;
+  costPerPacket: number;
+  grossMarginPerPacket: number;
+  grossMarginPct: number;
+}
+
+export function calculateDynamicBOM(params: DynamicBOMParams): DynamicBOMResult {
+  const scalingFactor = Number((params.requestedBatchSize / params.standardBatchSize).toFixed(4));
+  const expectedOutputScaled = Number((params.expectedOutput * scalingFactor).toFixed(4));
+  
+  const yieldVar = calculateYieldVariance(expectedOutputScaled, params.actualGoodOutput, params.tolerancePct);
+
+  let rawMaterialCost = 0;
+  let packagingCost = (params.damagedPackagingCost || 0) + (params.cartonsCost || 0);
+
+  const componentVariances = params.items.map((item) => {
+    const plannedQty = Number((item.standardQty * scalingFactor).toFixed(4));
+    const actualQty = params.actualIssues[item.id] !== undefined ? params.actualIssues[item.id] : plannedQty;
+    const consVar = calculateConsumptionVariance(plannedQty, actualQty, params.tolerancePct);
+    const lineCost = Number((actualQty * item.unitCost).toFixed(2));
+
+    if (item.type === 'RAW_MATERIAL') {
+      rawMaterialCost += lineCost;
+    } else {
+      packagingCost += lineCost;
+    }
+
+    return {
+      itemId: item.id,
+      name: item.name,
+      plannedQty,
+      actualQty,
+      unit: item.unit,
+      varianceQty: consVar.varianceQty,
+      variancePct: consVar.variancePct,
+      isFlagged: consVar.isFlagged,
+      totalCost: lineCost,
+    };
+  });
+
+  const overheadsCost = Number((params.labourCost + params.powerGasCost).toFixed(2));
+  const totalProductionCost = Number((rawMaterialCost + packagingCost + overheadsCost).toFixed(2));
+  const costPerPacket = params.actualGoodOutput > 0
+    ? Number((totalProductionCost / params.actualGoodOutput).toFixed(4))
+    : 0;
+  const grossMarginPerPacket = Number((params.sellingPrice - costPerPacket).toFixed(4));
+  const grossMarginPct = params.sellingPrice > 0
+    ? Number(((grossMarginPerPacket / params.sellingPrice) * 100).toFixed(2))
+    : 0;
+
+  return {
+    scalingFactor,
+    expectedOutputScaled,
+    yieldVariancePct: yieldVar.variancePct,
+    isYieldFlagged: yieldVar.isFlagged,
+    componentVariances,
+    rawMaterialCost: Number(rawMaterialCost.toFixed(2)),
+    packagingCost: Number(packagingCost.toFixed(2)),
+    overheadsCost,
+    totalProductionCost,
+    costPerPacket,
+    grossMarginPerPacket,
+    grossMarginPct,
+  };
+}
+
+/**
+ * Validate customer assignment to salesman
+ */
+export function validateCustomerSalesmanAssignment(
+  userRole: string,
+  userId: string,
+  customerAssignedSalesmanId?: string
+): { isValid: boolean; message?: string } {
+  if (userRole === 'SALESMAN') {
+    if (!customerAssignedSalesmanId || customerAssignedSalesmanId !== userId) {
+      return {
+        isValid: false,
+        message: 'Unauthorized: Salesman can only place orders for assigned customers',
+      };
+    }
+  }
+  return { isValid: true };
+}
+
+/**
+ * Validate payment allocation does not exceed remaining balance
+ */
+export function validatePaymentAllocation(
+  paymentAmount: number,
+  invoiceBalance: number
+): { isValid: boolean; message?: string } {
+  if (paymentAmount <= 0) {
+    return { isValid: false, message: 'Payment amount must be greater than zero' };
+  }
+  if (paymentAmount > invoiceBalance) {
+    return {
+      isValid: false,
+      message: `Payment amount ₹${paymentAmount.toFixed(2)} exceeds remaining invoice balance ₹${invoiceBalance.toFixed(2)}`,
+    };
+  }
+  return { isValid: true };
+}
+

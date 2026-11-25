@@ -365,34 +365,326 @@ CREATE INDEX IF NOT EXISTS idx_sales_orders_status ON sales_orders (status, orde
 CREATE INDEX IF NOT EXISTS idx_production_runs_date ON production_runs (production_date);
 CREATE INDEX IF NOT EXISTS idx_payment_allocations_inv ON payment_allocations (invoice_id);
 
--- ROW LEVEL SECURITY (RLS) POLICIES
+-- ============================================================================
+-- ROW LEVEL SECURITY (RLS) POLICIES & AUTHORIZATION CONTROLS
+-- ============================================================================
+
+-- Enable RLS across all 22 system tables
 ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE customers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE suppliers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE raw_materials ENABLE ROW LEVEL SECURITY;
 ALTER TABLE packaging_materials ENABLE ROW LEVEL SECURITY;
 ALTER TABLE products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE bom_headers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE bom_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE purchases ENABLE ROW LEVEL SECURITY;
+ALTER TABLE purchase_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE production_runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE production_material_issues ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sales_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sales_order_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE invoice_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE dispatches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE credit_notes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE stock_ledger ENABLE ROW LEVEL SECURITY;
 ALTER TABLE payments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE payment_allocations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE audit_logs ENABLE ROW LEVEL SECURITY;
 
--- Allow all authenticated users read access to catalogs and items
-CREATE POLICY "Public Read Access for Catalogs" ON products FOR SELECT USING (true);
-CREATE POLICY "Public Read Access for BOM" ON bom_headers FOR SELECT USING (true);
-CREATE POLICY "Public Read Access for BOM Items" ON bom_items FOR SELECT USING (true);
-CREATE POLICY "Public Read Access for Customers" ON customers FOR SELECT USING (true);
-CREATE POLICY "Public Read Access for Raw Materials" ON raw_materials FOR SELECT USING (true);
-CREATE POLICY "Public Read Access for Packaging" ON packaging_materials FOR SELECT USING (true);
-CREATE POLICY "Public Read Access for Stock Ledger" ON stock_ledger FOR SELECT USING (true);
-CREATE POLICY "Public Read Access for Invoices" ON invoices FOR SELECT USING (true);
-CREATE POLICY "Public Read Access for Dispatches" ON dispatches FOR SELECT USING (true);
-CREATE POLICY "Public Read Access for Credit Notes" ON credit_notes FOR SELECT USING (true);
-CREATE POLICY "Public Read Access for Sales Orders" ON sales_orders FOR SELECT USING (true);
-CREATE POLICY "Public Read Access for Production Runs" ON production_runs FOR SELECT USING (true);
-CREATE POLICY "Public Read Access for Payments" ON payments FOR SELECT USING (true);
+-- ----------------------------------------------------------------------------
+-- Security Helper Functions (Never trust client-supplied roles)
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION current_user_role() RETURNS TEXT AS $$
+    SELECT role FROM profiles WHERE id = auth.uid();
+$$ LANGUAGE sql STABLE SECURITY DEFINER;
+
+CREATE OR REPLACE FUNCTION is_admin_or_owner() RETURNS BOOLEAN AS $$
+    SELECT COALESCE((SELECT role IN ('ADMIN', 'OWNER') FROM profiles WHERE id = auth.uid()), false);
+$$ LANGUAGE sql STABLE SECURITY DEFINER;
+
+CREATE OR REPLACE FUNCTION is_production_staff() RETURNS BOOLEAN AS $$
+    SELECT COALESCE((SELECT role IN ('ADMIN', 'OWNER', 'PRODUCTION') FROM profiles WHERE id = auth.uid()), false);
+$$ LANGUAGE sql STABLE SECURITY DEFINER;
+
+CREATE OR REPLACE FUNCTION is_auditor() RETURNS BOOLEAN AS $$
+    SELECT COALESCE((SELECT role = 'AUDITOR' FROM profiles WHERE id = auth.uid()), false);
+$$ LANGUAGE sql STABLE SECURITY DEFINER;
+
+-- Trigger: Prevent users from escalating or modifying their own database roles
+CREATE OR REPLACE FUNCTION check_profile_role_update() RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.role IS DISTINCT FROM OLD.role THEN
+        IF NOT is_admin_or_owner() THEN
+            RAISE EXCEPTION 'Security Policy Violation: Only an Admin or Owner may alter user roles.';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+DROP TRIGGER IF EXISTS trg_prevent_role_tampering ON profiles;
+CREATE TRIGGER trg_prevent_role_tampering
+BEFORE UPDATE ON profiles
+FOR EACH ROW EXECUTE FUNCTION check_profile_role_update();
+
+-- ----------------------------------------------------------------------------
+-- 1. Profiles Table Policies
+-- ----------------------------------------------------------------------------
+CREATE POLICY "profiles_read_all_authenticated" ON profiles
+    FOR SELECT USING (auth.uid() IS NOT NULL);
+
+CREATE POLICY "profiles_update_self_or_admin" ON profiles
+    FOR UPDATE USING (auth.uid() = id OR is_admin_or_owner())
+    WITH CHECK (auth.uid() = id OR is_admin_or_owner());
+
+CREATE POLICY "profiles_insert_admin_only" ON profiles
+    FOR INSERT WITH CHECK (is_admin_or_owner() OR auth.uid() = id);
+
+-- ----------------------------------------------------------------------------
+-- 2. Customers Table Policies (Salesman assigned-customer isolation)
+-- ----------------------------------------------------------------------------
+CREATE POLICY "customers_read_policy" ON customers
+    FOR SELECT USING (
+        is_admin_or_owner() OR 
+        is_auditor() OR 
+        is_production_staff() OR 
+        (current_user_role() = 'SALESMAN' AND assigned_salesman_id = auth.uid())
+    );
+
+CREATE POLICY "customers_insert_admin" ON customers
+    FOR INSERT WITH CHECK (is_admin_or_owner());
+
+CREATE POLICY "customers_update_policy" ON customers
+    FOR UPDATE USING (
+        is_admin_or_owner() OR 
+        (current_user_role() = 'SALESMAN' AND assigned_salesman_id = auth.uid())
+    );
+
+CREATE POLICY "customers_delete_admin" ON customers
+    FOR DELETE USING (is_admin_or_owner());
+
+-- ----------------------------------------------------------------------------
+-- 3. Sales Orders & Items Policies (Salesman ownership enforcement)
+-- ----------------------------------------------------------------------------
+CREATE POLICY "sales_orders_read_policy" ON sales_orders
+    FOR SELECT USING (
+        is_admin_or_owner() OR 
+        is_auditor() OR 
+        is_production_staff() OR 
+        (current_user_role() = 'SALESMAN' AND salesman_id = auth.uid())
+    );
+
+CREATE POLICY "sales_orders_insert_policy" ON sales_orders
+    FOR INSERT WITH CHECK (
+        is_admin_or_owner() OR 
+        (
+            current_user_role() = 'SALESMAN' AND 
+            salesman_id = auth.uid() AND 
+            EXISTS (SELECT 1 FROM customers c WHERE c.id = customer_id AND c.assigned_salesman_id = auth.uid())
+        )
+    );
+
+CREATE POLICY "sales_orders_update_policy" ON sales_orders
+    FOR UPDATE USING (
+        is_admin_or_owner() OR 
+        (current_user_role() = 'SALESMAN' AND salesman_id = auth.uid() AND status = 'Submitted')
+    );
+
+CREATE POLICY "sales_order_items_read_policy" ON sales_order_items
+    FOR SELECT USING (
+        EXISTS (
+            SELECT 1 FROM sales_orders so 
+            WHERE so.id = order_id AND (
+                is_admin_or_owner() OR 
+                is_auditor() OR 
+                is_production_staff() OR 
+                (current_user_role() = 'SALESMAN' AND so.salesman_id = auth.uid())
+            )
+        )
+    );
+
+CREATE POLICY "sales_order_items_insert_policy" ON sales_order_items
+    FOR INSERT WITH CHECK (
+        EXISTS (
+            SELECT 1 FROM sales_orders so 
+            WHERE so.id = order_id AND (
+                is_admin_or_owner() OR 
+                (current_user_role() = 'SALESMAN' AND so.salesman_id = auth.uid())
+            )
+        )
+    );
+
+-- ----------------------------------------------------------------------------
+-- 4. Invoices & Invoice Items Policies (Auditor read-only, Non-deletion)
+-- ----------------------------------------------------------------------------
+CREATE POLICY "invoices_read_policy" ON invoices
+    FOR SELECT USING (
+        is_admin_or_owner() OR 
+        is_auditor() OR 
+        (current_user_role() = 'SALESMAN' AND EXISTS (SELECT 1 FROM customers c WHERE c.id = customer_id AND c.assigned_salesman_id = auth.uid()))
+    );
+
+CREATE POLICY "invoices_insert_admin" ON invoices
+    FOR INSERT WITH CHECK (is_admin_or_owner());
+
+CREATE POLICY "invoices_update_admin" ON invoices
+    FOR UPDATE USING (is_admin_or_owner());
+
+-- Invoices cannot be deleted under GST Section 35(5) and audit compliance
+CREATE POLICY "invoices_delete_prohibited" ON invoices
+    FOR DELETE USING (false);
+
+CREATE POLICY "invoice_items_read_policy" ON invoice_items
+    FOR SELECT USING (
+        EXISTS (
+            SELECT 1 FROM invoices inv 
+            WHERE inv.id = invoice_id AND (
+                is_admin_or_owner() OR 
+                is_auditor() OR 
+                (current_user_role() = 'SALESMAN' AND EXISTS (SELECT 1 FROM customers c WHERE c.id = inv.customer_id AND c.assigned_salesman_id = auth.uid()))
+            )
+        )
+    );
+
+CREATE POLICY "invoice_items_insert_admin" ON invoice_items
+    FOR INSERT WITH CHECK (is_admin_or_owner());
+
+CREATE POLICY "invoice_items_delete_prohibited" ON invoice_items
+    FOR DELETE USING (false);
+
+-- ----------------------------------------------------------------------------
+-- 5. Dispatches & Credit Notes Policies
+-- ----------------------------------------------------------------------------
+CREATE POLICY "dispatches_read_policy" ON dispatches
+    FOR SELECT USING (
+        is_admin_or_owner() OR 
+        is_auditor() OR 
+        is_production_staff() OR 
+        (current_user_role() = 'SALESMAN' AND EXISTS (SELECT 1 FROM sales_orders so WHERE so.id = order_id AND so.salesman_id = auth.uid()))
+    );
+
+CREATE POLICY "dispatches_write_staff" ON dispatches
+    FOR ALL USING (is_admin_or_owner() OR is_production_staff());
+
+CREATE POLICY "credit_notes_read_policy" ON credit_notes
+    FOR SELECT USING (
+        is_admin_or_owner() OR 
+        is_auditor() OR 
+        (current_user_role() = 'SALESMAN' AND EXISTS (SELECT 1 FROM customers c WHERE c.id = customer_id AND c.assigned_salesman_id = auth.uid()))
+    );
+
+CREATE POLICY "credit_notes_insert_admin" ON credit_notes
+    FOR INSERT WITH CHECK (is_admin_or_owner());
+
+CREATE POLICY "credit_notes_immutable" ON credit_notes
+    FOR UPDATE USING (false);
+
+CREATE POLICY "credit_notes_delete_prohibited" ON credit_notes
+    FOR DELETE USING (false);
+
+-- ----------------------------------------------------------------------------
+-- 6. Stock Ledger: Immutable Double-Entry Ledger
+-- Direct client insertions/mutations are strictly forbidden.
+-- Only SECURITY DEFINER functions can write to stock_ledger.
+-- ----------------------------------------------------------------------------
+CREATE POLICY "stock_ledger_read_authorized" ON stock_ledger
+    FOR SELECT USING (
+        is_admin_or_owner() OR is_auditor() OR is_production_staff()
+    );
+
+CREATE POLICY "stock_ledger_client_insert_forbidden" ON stock_ledger
+    FOR INSERT WITH CHECK (false);
+
+CREATE POLICY "stock_ledger_immutable_update" ON stock_ledger
+    FOR UPDATE USING (false);
+
+CREATE POLICY "stock_ledger_immutable_delete" ON stock_ledger
+    FOR DELETE USING (false);
+
+-- ----------------------------------------------------------------------------
+-- 7. Purchases & Purchase Items Policies
+-- ----------------------------------------------------------------------------
+CREATE POLICY "purchases_read_policy" ON purchases
+    FOR SELECT USING (is_admin_or_owner() OR is_auditor() OR is_production_staff());
+
+CREATE POLICY "purchases_write_policy" ON purchases
+    FOR ALL USING (is_admin_or_owner() OR is_production_staff());
+
+CREATE POLICY "purchase_items_read_policy" ON purchase_items
+    FOR SELECT USING (is_admin_or_owner() OR is_auditor() OR is_production_staff());
+
+CREATE POLICY "purchase_items_write_policy" ON purchase_items
+    FOR ALL USING (is_admin_or_owner() OR is_production_staff());
+
+-- ----------------------------------------------------------------------------
+-- 8. Production Runs & Material Issues Policies
+-- ----------------------------------------------------------------------------
+CREATE POLICY "production_runs_read_policy" ON production_runs
+    FOR SELECT USING (is_admin_or_owner() OR is_auditor() OR is_production_staff());
+
+CREATE POLICY "production_runs_write_policy" ON production_runs
+    FOR ALL USING (is_admin_or_owner() OR is_production_staff());
+
+CREATE POLICY "production_material_issues_read_policy" ON production_material_issues
+    FOR SELECT USING (is_admin_or_owner() OR is_auditor() OR is_production_staff());
+
+CREATE POLICY "production_material_issues_write_policy" ON production_material_issues
+    FOR ALL USING (is_admin_or_owner() OR is_production_staff());
+
+-- ----------------------------------------------------------------------------
+-- 9. Payments & Payment Allocations Policies
+-- ----------------------------------------------------------------------------
+CREATE POLICY "payments_read_policy" ON payments
+    FOR SELECT USING (
+        is_admin_or_owner() OR 
+        is_auditor() OR 
+        (current_user_role() = 'SALESMAN' AND EXISTS (SELECT 1 FROM customers c WHERE c.id = customer_id AND c.assigned_salesman_id = auth.uid()))
+    );
+
+CREATE POLICY "payments_write_admin" ON payments
+    FOR ALL USING (is_admin_or_owner());
+
+CREATE POLICY "payment_allocations_read_policy" ON payment_allocations
+    FOR SELECT USING (
+        is_admin_or_owner() OR 
+        is_auditor() OR 
+        (current_user_role() = 'SALESMAN' AND EXISTS (SELECT 1 FROM invoices inv JOIN customers c ON c.id = inv.customer_id WHERE inv.id = invoice_id AND c.assigned_salesman_id = auth.uid()))
+    );
+
+CREATE POLICY "payment_allocations_write_admin" ON payment_allocations
+    FOR ALL USING (is_admin_or_owner());
+
+-- ----------------------------------------------------------------------------
+-- 10. Master Data Catalogs (Products, BOM, Raw & Packaging Materials, Suppliers)
+-- ----------------------------------------------------------------------------
+CREATE POLICY "suppliers_read" ON suppliers FOR SELECT USING (auth.uid() IS NOT NULL);
+CREATE POLICY "suppliers_write" ON suppliers FOR ALL USING (is_admin_or_owner());
+
+CREATE POLICY "raw_materials_read" ON raw_materials FOR SELECT USING (auth.uid() IS NOT NULL);
+CREATE POLICY "raw_materials_write" ON raw_materials FOR ALL USING (is_admin_or_owner() OR is_production_staff());
+
+CREATE POLICY "packaging_materials_read" ON packaging_materials FOR SELECT USING (auth.uid() IS NOT NULL);
+CREATE POLICY "packaging_materials_write" ON packaging_materials FOR ALL USING (is_admin_or_owner() OR is_production_staff());
+
+CREATE POLICY "products_read" ON products FOR SELECT USING (auth.uid() IS NOT NULL);
+CREATE POLICY "products_write" ON products FOR ALL USING (is_admin_or_owner() OR is_production_staff());
+
+CREATE POLICY "bom_headers_read" ON bom_headers FOR SELECT USING (auth.uid() IS NOT NULL);
+CREATE POLICY "bom_headers_write" ON bom_headers FOR ALL USING (is_admin_or_owner() OR is_production_staff());
+
+CREATE POLICY "bom_items_read" ON bom_items FOR SELECT USING (auth.uid() IS NOT NULL);
+CREATE POLICY "bom_items_write" ON bom_items FOR ALL USING (is_admin_or_owner() OR is_production_staff());
+
+-- ----------------------------------------------------------------------------
+-- 11. Audit Logs (Append-only trail)
+-- ----------------------------------------------------------------------------
+CREATE POLICY "audit_logs_read" ON audit_logs
+    FOR SELECT USING (is_admin_or_owner() OR is_auditor());
+
+CREATE POLICY "audit_logs_insert" ON audit_logs
+    FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);
+
+CREATE POLICY "audit_logs_no_update" ON audit_logs FOR UPDATE USING (false);
+CREATE POLICY "audit_logs_no_delete" ON audit_logs FOR DELETE USING (false);

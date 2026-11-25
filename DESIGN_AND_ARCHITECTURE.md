@@ -132,14 +132,39 @@ $$\text{Unit Cost per Good Packet} = \frac{\text{Total Production Cost}}{\text{A
 
 ---
 
-## 5. Security Architecture & Role-Based Access Control (RBAC)
+## 5. Security Architecture & Row-Level Security (RLS) Implementation
 
-The application enforces discrete authorization boundaries across 5 organizational roles:
-1. `SALESMAN`: Limited to assigned territory customers, sales order entry, and own order tracking.
-2. `ADMIN`: Full operational oversight, pricing and quantity adjustments, order approval, dispatch and invoice generation.
-3. `PRODUCTION`: Recipe formulation, material issue entry, batch run recording, and variance analysis.
-4. `AUDITOR`: Strictly read-only access to double-entry ledgers, GSTR-1 summaries, cost sheets, and Excel exports.
-5. `OWNER`: Executive KPI oversight, gross margin monitoring, low stock and audit variance alerts.
+The database implements zero-trust authorization enforced directly at the PostgreSQL layer through Row-Level Security (RLS) on all 22 tables. Client-side role claims are never trusted for authorization decisions.
+
+### 5.1. Authentication & Role Resolution Functions
+- `current_user_role()`: Looks up `auth.uid()` against `public.profiles` to retrieve the user's authentic database role (`salesman`, `admin`, `production_manager`, `auditor`, `owner`).
+- Role checking helpers: `is_admin_or_owner()`, `is_production_staff()`, `is_auditor()`.
+
+### 5.2. Role Tampering Protection Trigger
+A `BEFORE UPDATE` trigger on `public.profiles` (`trg_prevent_role_tampering`) explicitly rejects non-admin attempts to modify the `role` column, preventing privilege self-escalation:
+```sql
+CREATE TRIGGER trg_prevent_role_tampering
+BEFORE UPDATE ON profiles
+FOR EACH ROW EXECUTE FUNCTION prevent_role_escalation();
+```
+
+### 5.3. Table Access Matrix & Policies:
+| Table / Domain | Salesman | Production Manager | Auditor | Admin / Owner |
+| :--- | :--- | :--- | :--- | :--- |
+| `profiles` | Own profile (Read/Update without role edit) | Own profile | Own profile | All profiles |
+| `customers` | Assigned territory (`assigned_salesman_id = auth.uid()`) | Read-only | Read-only | Full access |
+| `sales_orders` | Own orders (`salesman_id = auth.uid()`) | Read-only | Read-only | Full access |
+| `bom_headers` & `items`| Read-only | Full access (Create/Update BOM) | Read-only | Full access |
+| `production_runs` & `issues` | Read-only | Full access (Execute batches) | Read-only | Full access |
+| `purchases` & `items` | No access | Material receipt view | Read-only | Full access |
+| `stock_ledger` | Read-only | Read-only | Read-only | Read-only (Direct writes prohibited) |
+| `invoices` & `credit_notes` | Assigned customer invoices | No access | Read-only | Full access (Deletions prohibited) |
+
+### 5.4. Ledger Integrity & Security Definer Procedures
+Direct client-side `INSERT`, `UPDATE`, or `DELETE` on `stock_ledger` is strictly blocked by RLS (`USING (false)` / `WITH CHECK (false)`). Stock movements can only be registered through hardened `SECURITY DEFINER` stored procedures:
+- `post_purchase_receipt_atomic()`: Handles both `RAW_MATERIAL` (with WAC revaluation) and `PACKAGING` (standard cost/lot tracking) in validated branches.
+- `post_production_run_atomic()`: Dynamically fetches BOM items by `p_bom_header_id`, computes scaling factors, validates stock availability, deducts components, absorbs damaged packaging, and records issues atomically.
+- `dispatch_order_atomic()`: Acquires `FOR UPDATE` row lock on `products`, verifies available stock, rejects shortages with exact missing quantity, and registers outward stock movement.
 
 ---
 
