@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "path": "d:/Anumanth/.agents/skills",
+      "include_only": [
+        "frontend-design",
+        "design-taste-frontend",
+        "ui-styling",
+        "ui-ux-pro-max",
+        "design-system",
+        "gsap-react",
+        "gsap-core",
+        "gsap-timeline",
+        "gsap-plugins",
+        "gsap-scrolltrigger",
+        "gsap-utils",
+        "gsap-performance",
+        "brand",
+        "design"
+      ]
+    }
+  ]
+}
