@@ -32,24 +32,32 @@ export async function apiRequest<T = any>(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(path, {
-    method: options.method || 'GET',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
+  try {
+    const response = await fetch(path, {
+      method: options.method || 'GET',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
 
-  const data = await response.json().catch(() => ({
-    success: false,
-    message: `Server error (${response.status})`,
-  }));
+    const data = await response.json().catch(() => ({
+      success: false,
+      message: `Server error (${response.status})`,
+    }));
 
-  if (!response.ok) {
+    if (!response.ok) {
+      return {
+        success: false,
+        message: data?.message || `Request failed with status ${response.status}`,
+        ...data,
+      } as T;
+    }
+
+    return data as T;
+  } catch (err: any) {
+    console.warn(`[API] Network error on ${path}:`, err?.message || err);
     return {
       success: false,
-      message: data?.message || `Request failed with status ${response.status}`,
-      ...data,
+      message: err?.message || 'Network error or backend unreachable',
     } as T;
   }
-
-  return data as T;
 }

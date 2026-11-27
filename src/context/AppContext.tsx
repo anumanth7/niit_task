@@ -211,21 +211,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     let cancelled = false;
     (async () => {
-      const [meRes, stateRes] = await Promise.all([
-        apiRequest<{ success: boolean; user?: UserProfile }>('/api/auth/me'),
-        apiRequest<{ success: boolean; state?: AppStatePayload }>('/api/state'),
-      ]);
+      try {
+        const [meRes, stateRes] = await Promise.all([
+          apiRequest<{ success: boolean; user?: UserProfile }>('/api/auth/me'),
+          apiRequest<{ success: boolean; state?: AppStatePayload }>('/api/state'),
+        ]);
 
-      if (cancelled) return;
+        if (cancelled) return;
 
-      if (meRes.success && meRes.user && stateRes.success && stateRes.state) {
-        setCurrentUser(meRes.user);
-        applyServerState(stateRes.state);
-      } else {
+        if (meRes.success && meRes.user && stateRes.success && stateRes.state) {
+          setCurrentUser(meRes.user);
+          applyServerState(stateRes.state);
+        } else {
+          setStoredToken(null);
+          setCurrentUser(null);
+        }
+      } catch (err) {
+        console.warn('[AppContext] Failed to restore session:', err);
         setStoredToken(null);
         setCurrentUser(null);
+      } finally {
+        if (!cancelled) {
+          setAuthLoading(false);
+        }
       }
-      setAuthLoading(false);
     })();
 
     return () => {

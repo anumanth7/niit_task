@@ -30,3 +30,6 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+
+scripts/recorder/raw_scenes/
+*.webm
