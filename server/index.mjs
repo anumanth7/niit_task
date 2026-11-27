@@ -14,7 +14,7 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-const PORT = Number(process.env.PORT || 4000);
+const PORT = Number(process.env.PORT || 4001);
 
 async function insertAudit(client, entityName, entityId, action, description, performedBy, timestamp) {
   if (timestamp) {
