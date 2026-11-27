@@ -18,6 +18,15 @@ export const BENCHMARK_USERS: UserProfile[] = [
   { id: 'u-owner', email: 'owner@factoryflow.in', fullName: 'Annamalai Chettiar (Managing Partner)', role: 'OWNER', phone: '+91 94431 11000' },
 ];
 
+export const DEMO_USER_PASSWORDS: Record<string, string> = {
+  'admin@factoryflow.in': 'factory123',
+  'salesman.a@factoryflow.in': 'factory123',
+  'salesman.b@factoryflow.in': 'factory123',
+  'production@factoryflow.in': 'factory123',
+  'auditor@factoryflow.in': 'factory123',
+  'owner@factoryflow.in': 'factory123',
+};
+
 export const BENCHMARK_CUSTOMERS: Customer[] = [
   {
     id: 'cust-ret-a',

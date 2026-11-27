@@ -102,11 +102,11 @@ export function generateGSTInvoicePDF(invoice: Invoice) {
         item.productName,
         item.hsnCode,
         item.quantity,
-        `₹${item.unitPrice.toFixed(2)}`,
-        `₹${item.taxableAmount.toFixed(2)}`,
+        `Rs.${item.unitPrice.toFixed(2)}`,
+        `Rs.${item.taxableAmount.toFixed(2)}`,
         `${item.igstRate}%`,
-        `₹${item.igstAmount.toFixed(2)}`,
-        `₹${item.totalAmount.toFixed(2)}`,
+        `Rs.${item.igstAmount.toFixed(2)}`,
+        `Rs.${item.totalAmount.toFixed(2)}`,
       ];
     } else {
       return [
@@ -114,18 +114,18 @@ export function generateGSTInvoicePDF(invoice: Invoice) {
         item.productName,
         item.hsnCode,
         item.quantity,
-        `₹${item.unitPrice.toFixed(2)}`,
-        `₹${item.taxableAmount.toFixed(2)}`,
-        `${item.cgstRate}% / ₹${item.cgstAmount.toFixed(2)}`,
-        `${item.sgstRate}% / ₹${item.sgstAmount.toFixed(2)}`,
-        `₹${item.totalAmount.toFixed(2)}`,
+        `Rs.${item.unitPrice.toFixed(2)}`,
+        `Rs.${item.taxableAmount.toFixed(2)}`,
+        `${item.cgstRate}% / Rs.${item.cgstAmount.toFixed(2)}`,
+        `${item.sgstRate}% / Rs.${item.sgstAmount.toFixed(2)}`,
+        `Rs.${item.totalAmount.toFixed(2)}`,
       ];
     }
   });
 
   const tableHeaders = invoice.isInterstate
-    ? [['#', 'Description of Goods', 'HSN', 'Qty', 'Rate', 'Taxable Val', 'IGST %', 'IGST Amt', 'Total (₹)']]
-    : [['#', 'Description of Goods', 'HSN', 'Qty', 'Rate', 'Taxable Val', 'CGST (2.5%)', 'SGST (2.5%)', 'Total (₹)']];
+    ? [['#', 'Description of Goods', 'HSN', 'Qty', 'Rate', 'Taxable Val', 'IGST %', 'IGST Amt', 'Total (Rs.)']]
+    : [['#', 'Description of Goods', 'HSN', 'Qty', 'Rate', 'Taxable Val', 'CGST (2.5%)', 'SGST (2.5%)', 'Total (Rs.)']];
 
   autoTable(doc, {
     startY: 81,
@@ -166,17 +166,17 @@ export function generateGSTInvoicePDF(invoice: Invoice) {
   doc.setFontSize(8.5);
   doc.setTextColor(71, 85, 105);
   doc.text('Taxable Amount:', 124, finalY + 6);
-  doc.text(`₹${invoice.taxableAmount.toFixed(2)}`, 192, finalY + 6, { align: 'right' });
+  doc.text(`Rs.${invoice.taxableAmount.toFixed(2)}`, 192, finalY + 6, { align: 'right' });
 
   if (invoice.isInterstate) {
     doc.text(`IGST (5.0%):`, 124, finalY + 12);
-    doc.text(`₹${invoice.igstAmount.toFixed(2)}`, 192, finalY + 12, { align: 'right' });
+    doc.text(`Rs.${invoice.igstAmount.toFixed(2)}`, 192, finalY + 12, { align: 'right' });
   } else {
     doc.text(`CGST (2.5%):`, 124, finalY + 12);
-    doc.text(`₹${invoice.cgstAmount.toFixed(2)}`, 192, finalY + 12, { align: 'right' });
+    doc.text(`Rs.${invoice.cgstAmount.toFixed(2)}`, 192, finalY + 12, { align: 'right' });
 
     doc.text(`SGST (2.5%):`, 124, finalY + 18);
-    doc.text(`₹${invoice.sgstAmount.toFixed(2)}`, 192, finalY + 18, { align: 'right' });
+    doc.text(`Rs.${invoice.sgstAmount.toFixed(2)}`, 192, finalY + 18, { align: 'right' });
   }
 
   doc.setDrawColor(203, 213, 225);
@@ -187,7 +187,7 @@ export function generateGSTInvoicePDF(invoice: Invoice) {
   doc.setTextColor(30, 41, 59);
   doc.text('Grand Total:', 124, finalY + 29);
   doc.setTextColor(37, 99, 235);
-  doc.text(`₹${invoice.grandTotal.toFixed(2)}`, 192, finalY + 29, { align: 'right' });
+  doc.text(`Rs.${invoice.grandTotal.toFixed(2)}`, 192, finalY + 29, { align: 'right' });
 
   // Bank Details (Left)
   doc.setFontSize(8);

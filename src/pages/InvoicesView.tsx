@@ -7,22 +7,26 @@ import {
   Download,
   CreditCard,
   CheckCircle,
-  FileText,
-  User,
-  Plus,
-  ArrowDownRight,
-  ShieldCheck,
   Share2,
   AlertTriangle,
   RotateCcw,
-  Tag,
-  Calendar,
+  AlertCircle,
 } from 'lucide-react';
-import { generateGSTInvoicePDF } from '../lib/pdfGenerator';
-import { Invoice, CreditNote } from '../types';
+import { Invoice } from '../types';
 
 export const InvoicesView: React.FC = () => {
-  const { invoices, customers, payments, recordPayment, creditNotes, cancelInvoiceWithCreditNote, language } = useApp();
+  const {
+    currentUser,
+    invoices,
+    customers,
+    salesOrders,
+    dispatchRecords,
+    recordPayment,
+    creditNotes,
+    cancelInvoiceWithCreditNote,
+  } = useApp();
+
+  const canMutate = Boolean(currentUser && ['ADMIN', 'OWNER'].includes(currentUser.role));
 
   const [activeTab, setActiveTab] = useState<'INVOICES' | 'CREDIT_NOTES' | 'RECEIVABLES'>('INVOICES');
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -31,21 +35,22 @@ export const InvoicesView: React.FC = () => {
   const [paymentMode, setPaymentMode] = useState<'NEFT' | 'UPI' | 'Cheque' | 'Cash' | 'RTGS'>('NEFT');
   const [refNumber, setRefNumber] = useState('NEFT/NITT/2026/00918');
   const [notes, setNotes] = useState('Part-payment against festival order dispatch');
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Credit Note Modal State
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
   const [invoiceToCancel, setInvoiceToCancel] = useState<Invoice | null>(null);
   const [cancelReason, setCancelReason] = useState('Customer returned goods due to transport delay');
   const [restoreStock, setRestoreStock] = useState(true);
+  const [canRestoreForSelected, setCanRestoreForSelected] = useState(true);
 
   const selectedInvoice = invoices.find((i) => i.id === selectedInvoiceId);
 
-  const handleRecordPayment = (e: React.FormEvent) => {
+  const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedInvoice) return;
 
-    const res = recordPayment({
+    const res = await recordPayment({
       customerId: selectedInvoice.customerId,
       invoiceId: selectedInvoice.id,
       amount: paymentAmount,
@@ -55,33 +60,44 @@ export const InvoicesView: React.FC = () => {
     });
 
     if (res.success) {
-      setFeedback(res.message);
+      setFeedback({ type: 'success', message: res.message });
       setIsPaymentModalOpen(false);
       setTimeout(() => setFeedback(null), 6000);
+    } else {
+      setFeedback({ type: 'error', message: res.message });
     }
   };
 
   const handleOpenCancelModal = (invoice: Invoice) => {
+    const linkedOrder = invoice.orderId ? salesOrders.find((o) => o.id === invoice.orderId) : undefined;
+    const isDispatched = linkedOrder
+      ? linkedOrder.status === 'Dispatched'
+      : dispatchRecords.some((d) => d.invoiceId === invoice.id);
+
     setInvoiceToCancel(invoice);
     setCancelReason('Customer returned goods due to transport damage / cancellation');
-    setRestoreStock(true);
+    setCanRestoreForSelected(isDispatched);
+    setRestoreStock(isDispatched);
     setIsCancelModalOpen(true);
   };
 
-  const handleConfirmCancelInvoice = (e: React.FormEvent) => {
+  const handleConfirmCancelInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!invoiceToCancel) return;
 
-    const res = cancelInvoiceWithCreditNote(invoiceToCancel.id, cancelReason, restoreStock);
+    const res = await cancelInvoiceWithCreditNote(invoiceToCancel.id, cancelReason, restoreStock);
     if (res.success) {
-      setFeedback(res.message);
+      setFeedback({ type: 'success', message: res.message });
       setIsCancelModalOpen(false);
       setInvoiceToCancel(null);
       setTimeout(() => setFeedback(null), 6000);
+    } else {
+      setFeedback({ type: 'error', message: res.message });
     }
   };
 
-  const handleDownloadPDF = (invoice: Invoice) => {
+  const handleDownloadPDF = async (invoice: Invoice) => {
+    const { generateGSTInvoicePDF } = await import('../lib/pdfGenerator');
     generateGSTInvoicePDF(invoice);
   };
 
@@ -107,44 +123,57 @@ export const InvoicesView: React.FC = () => {
       {/* Header bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg font-bold text-slate-900 tracking-tight">GST Invoices & Accounts Receivable</h1>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-lg font-bold text-slate-900 tracking-tight">GST Invoices &amp; Accounts Receivable</h1>
             <Badge variant="success">CGST+SGST (Intra) / IGST (Interstate)</Badge>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Sequential invoice generation, PDF tax bills, payment allocation & customer outstanding tracking.
+            Sequential invoice generation, PDF tax bills, payment allocation &amp; customer outstanding tracking.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => {
-              if (invoices.length > 0) {
-                setSelectedInvoiceId(invoices[0].id);
-                setIsPaymentModalOpen(true);
-              }
-            }}
-            disabled={invoices.length === 0}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors"
-          >
-            <CreditCard className="w-4 h-4" />
-            <span>Record Customer Payment</span>
-          </button>
-        </div>
+        {canMutate && (
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                const payable = invoices.find((i) => i.status !== 'Cancelled' && i.balanceAmount > 0) || invoices[0];
+                if (payable) {
+                  setSelectedInvoiceId(payable.id);
+                  setIsPaymentModalOpen(true);
+                }
+              }}
+              disabled={invoices.length === 0}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors"
+            >
+              <CreditCard className="w-4 h-4" />
+              <span>Record Customer Payment</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {feedback && (
-        <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-xs font-medium flex items-center gap-2">
-          <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{feedback}</span>
+        <div
+          className={`p-4 rounded-xl border text-xs font-medium flex items-center gap-2 ${
+            feedback.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          {feedback.type === 'success' ? (
+            <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+          ) : (
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          )}
+          <span>{feedback.message}</span>
         </div>
       )}
 
       {/* Tabs */}
-      <div className="flex border-b border-slate-200 gap-2">
+      <div className="flex border-b border-slate-200 gap-2 overflow-x-auto">
         <button
           onClick={() => setActiveTab('INVOICES')}
-          className={`pb-2.5 px-3 text-xs font-semibold border-b-2 transition-colors ${
+          className={`pb-2.5 px-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
             activeTab === 'INVOICES'
               ? 'border-blue-600 text-blue-600'
               : 'border-transparent text-slate-500 hover:text-slate-700'
@@ -154,7 +183,7 @@ export const InvoicesView: React.FC = () => {
         </button>
         <button
           onClick={() => setActiveTab('CREDIT_NOTES')}
-          className={`pb-2.5 px-3 text-xs font-semibold border-b-2 transition-colors ${
+          className={`pb-2.5 px-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
             activeTab === 'CREDIT_NOTES'
               ? 'border-blue-600 text-blue-600'
               : 'border-transparent text-slate-500 hover:text-slate-700'
@@ -164,7 +193,7 @@ export const InvoicesView: React.FC = () => {
         </button>
         <button
           onClick={() => setActiveTab('RECEIVABLES')}
-          className={`pb-2.5 px-3 text-xs font-semibold border-b-2 transition-colors ${
+          className={`pb-2.5 px-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
             activeTab === 'RECEIVABLES'
               ? 'border-blue-600 text-blue-600'
               : 'border-transparent text-slate-500 hover:text-slate-700'
@@ -189,17 +218,17 @@ export const InvoicesView: React.FC = () => {
             <table className="w-full text-left text-xs text-slate-700">
               <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200">
                 <tr>
-                  <th className="px-4 py-3">Invoice Number</th>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Customer & State</th>
-                  <th className="px-4 py-3">Batch & Expiry</th>
-                  <th className="px-4 py-3">Taxable (₹)</th>
-                  <th className="px-4 py-3">GST Applied</th>
-                  <th className="px-4 py-3">Grand Total (₹)</th>
-                  <th className="px-4 py-3">Paid (₹)</th>
-                  <th className="px-4 py-3">Balance (₹)</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th className="px-3 py-2.5">Invoice #</th>
+                  <th className="px-3 py-2.5">Date</th>
+                  <th className="px-3 py-2.5">Customer &amp; State</th>
+                  <th className="px-3 py-2.5">Batch &amp; Expiry</th>
+                  <th className="px-3 py-2.5">Taxable (₹)</th>
+                  <th className="px-3 py-2.5">GST Applied</th>
+                  <th className="px-3 py-2.5">Total (₹)</th>
+                  <th className="px-3 py-2.5">Paid (₹)</th>
+                  <th className="px-3 py-2.5">Balance (₹)</th>
+                  <th className="px-3 py-2.5">Status</th>
+                  <th className="px-3 py-2.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -218,32 +247,32 @@ export const InvoicesView: React.FC = () => {
                     const item = inv.items[0];
                     return (
                       <tr key={inv.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="px-4 py-3 font-mono font-bold text-slate-900">{inv.invoiceNumber}</td>
-                        <td className="px-4 py-3 text-slate-500">{inv.invoiceDate}</td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-2.5 font-mono font-bold text-slate-900 whitespace-nowrap">{inv.invoiceNumber}</td>
+                        <td className="px-3 py-2.5 text-slate-500 whitespace-nowrap">{inv.invoiceDate}</td>
+                        <td className="px-3 py-2.5">
                           <div className="font-semibold text-slate-900">{inv.customerName}</div>
                           <div className="text-[11px] text-slate-500">
                             {inv.customerState} | {inv.isInterstate ? 'IGST 5%' : 'CGST 2.5% + SGST 2.5%'}
                           </div>
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-2.5 whitespace-nowrap">
                           {item ? (
                             <div className="space-y-0.5">
                               <span className="font-mono text-[10px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-700 block">
-                                {item.batchNumber || 'BATCH-2026-001'}
+                                {item.batchNumber || 'OPENING-STOCK'}
                               </span>
                               <span className="text-[10px] text-slate-400 block">
-                                Exp: {item.expiryDate || '2026-05-24'}
+                                {item.expiryDate ? `Exp: ${item.expiryDate}` : 'Standard Shelf Life'}
                               </span>
                             </div>
                           ) : (
                             <span className="text-slate-400 text-[11px]">-</span>
                           )}
                         </td>
-                        <td className="px-4 py-3 font-medium">
+                        <td className="px-3 py-2.5 font-medium whitespace-nowrap">
                           ₹{inv.taxableAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </td>
-                        <td className="px-4 py-3 text-[11px]">
+                        <td className="px-3 py-2.5 text-[11px] whitespace-nowrap">
                           {inv.isInterstate ? (
                             <span className="text-amber-800 font-medium">IGST: ₹{inv.igstAmount.toFixed(2)}</span>
                           ) : (
@@ -252,16 +281,16 @@ export const InvoicesView: React.FC = () => {
                             </span>
                           )}
                         </td>
-                        <td className="px-4 py-3 font-bold text-slate-900">
+                        <td className="px-3 py-2.5 font-bold text-slate-900 whitespace-nowrap">
                           ₹{inv.grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </td>
-                        <td className="px-4 py-3 font-semibold text-emerald-600">
+                        <td className="px-3 py-2.5 font-semibold text-emerald-600 whitespace-nowrap">
                           ₹{inv.paidAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </td>
-                        <td className="px-4 py-3 font-bold font-mono text-rose-600">
+                        <td className="px-3 py-2.5 font-bold font-mono text-rose-600 whitespace-nowrap">
                           ₹{inv.balanceAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-3 py-2.5 whitespace-nowrap">
                           <Badge
                             variant={
                               inv.status === 'Paid'
@@ -276,7 +305,7 @@ export const InvoicesView: React.FC = () => {
                             {inv.status}
                           </Badge>
                         </td>
-                        <td className="px-4 py-3 text-right">
+                        <td className="px-3 py-2.5 text-right whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1.5">
                             <button
                               onClick={() => handleDownloadPDF(inv)}
@@ -296,7 +325,7 @@ export const InvoicesView: React.FC = () => {
                               <span>WA</span>
                             </button>
 
-                            {inv.status !== 'Cancelled' && (
+                            {canMutate && inv.status !== 'Cancelled' && (
                               <button
                                 onClick={() => handleOpenCancelModal(inv)}
                                 className="inline-flex items-center gap-1 px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded text-[11px] font-semibold border border-rose-200 transition-colors"
@@ -325,7 +354,7 @@ export const InvoicesView: React.FC = () => {
             <div>
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">Issued Credit Notes</h3>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Section 34 CGST Act compliance: Invoices cannot be erased; credit notes reverse liability & restock inventory.
+                Section 34 CGST Act compliance: Invoices cannot be erased; credit notes reverse liability &amp; restock inventory.
               </p>
             </div>
             <Badge variant="info">{creditNotes.length} Credit Notes</Badge>
@@ -464,7 +493,7 @@ export const InvoicesView: React.FC = () => {
               <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Mode *</label>
               <select
                 value={paymentMode}
-                onChange={(e) => setPaymentMode(e.target.value as any)}
+                onChange={(e) => setPaymentMode(e.target.value as 'NEFT' | 'UPI' | 'Cheque' | 'Cash' | 'RTGS')}
                 className="w-full text-xs p-2.5 border border-slate-300 rounded-lg bg-white"
               >
                 <option value="NEFT">NEFT / Bank Transfer</option>
@@ -571,13 +600,16 @@ export const InvoicesView: React.FC = () => {
               type="checkbox"
               id="restoreStockCheck"
               checked={restoreStock}
+              disabled={!canRestoreForSelected}
               onChange={(e) => setRestoreStock(e.target.checked)}
-              className="w-4 h-4 text-blue-600 rounded border-slate-300"
+              className="w-4 h-4 text-blue-600 rounded border-slate-300 disabled:opacity-50"
             />
             <label htmlFor="restoreStockCheck" className="text-xs text-slate-700">
               <span className="font-semibold block">Restore finished goods to inventory</span>
               <span className="text-[11px] text-slate-500 block">
-                Automatically writes an inward adjustment entry in the stock ledger
+                {canRestoreForSelected
+                  ? 'Automatically writes an inward Credit Note Reversal entry in the stock ledger'
+                  : 'Order was not physically dispatched yet — no finished goods to restore'}
               </span>
             </label>
           </div>
@@ -594,7 +626,7 @@ export const InvoicesView: React.FC = () => {
               type="submit"
               className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold shadow-xs"
             >
-              Issue Credit Note & Cancel
+              Issue Credit Note &amp; Cancel
             </button>
           </div>
         </form>

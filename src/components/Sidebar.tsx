@@ -8,7 +8,6 @@ import {
   Receipt,
   FileSpreadsheet,
   CheckSquare,
-  Sparkles,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 
@@ -36,7 +35,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const { currentUser, salesOrders, productionRuns, products } = useApp();
 
-  const pendingOrdersCount = salesOrders.filter((o) => o.status === 'Submitted' || o.status === 'Under Review').length;
+  if (!currentUser) return null;
+
+  const visibleOrders =
+    currentUser.role === 'SALESMAN'
+      ? salesOrders.filter((o) => o.salesmanId === currentUser.id)
+      : salesOrders;
+
+  const pendingOrdersCount = visibleOrders.filter(
+    (o) => o.status === 'Submitted' || o.status === 'Under Review'
+  ).length;
   const flaggedProductionCount = productionRuns.filter((r) => r.isYieldFlagged).length;
   const lowStockCount = products.filter((p) => p.currentStock <= p.reorderLevel).length;
 
@@ -103,7 +111,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Mobile Backdrop */}
       {isOpen && (
         <div
-          className="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-sm md:hidden"
+          className="fixed inset-0 z-40 bg-slate-900/50 md:hidden"
           onClick={onCloseMobile}
         />
       )}
@@ -111,7 +119,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Sidebar Container */}
       <aside
         className={clsx(
-          'fixed md:static inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 ease-in-out md:translate-x-0',
+          'fixed md:static inset-y-0 left-0 z-40 w-64 bg-white border-r border-slate-200 flex flex-col transition-transform duration-150 ease-out md:translate-x-0',
           isOpen ? 'translate-x-0' : '-translate-x-full'
         )}
       >
@@ -119,6 +127,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span className="font-bold text-sm text-slate-800">Navigation Menu</span>
           <button
             onClick={onCloseMobile}
+            aria-label="Close navigation menu"
             className="p-1 text-slate-500 hover:text-slate-700 rounded-lg hover:bg-slate-100"
           >
             &times;
@@ -140,7 +149,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 className={clsx(
                   'w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-semibold transition-colors',
                   isActive
-                    ? 'bg-blue-50 text-blue-700 font-bold border border-blue-200/60 shadow-xs'
+                    ? 'bg-blue-50 text-blue-700 font-bold border border-blue-200/60'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 )}
               >
@@ -168,7 +177,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Bottom System Status Widget */}
         <div className="p-3 border-t border-slate-100 bg-slate-50/70">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+            <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
             <p className="text-[11px] font-medium text-slate-700">Audit-Ready Ledger</p>
           </div>
           <p className="text-[10px] text-slate-500 mt-1">

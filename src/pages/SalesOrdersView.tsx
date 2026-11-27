@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { Badge } from '../components/ui/Badge';
 import { Modal } from '../components/ui/Modal';
@@ -8,16 +8,12 @@ import {
   CheckCircle,
   AlertCircle,
   Truck,
-  FileText,
-  User,
   MapPin,
-  Calendar,
   AlertTriangle,
-  XCircle,
-  Share2,
   Receipt,
 } from 'lucide-react';
-import { calculateGST, checkStockAvailability } from '../lib/calculations';
+import { calculateGST } from '../lib/calculations';
+import { SalesOrder } from '../types';
 
 export const SalesOrdersView: React.FC = () => {
   const {
@@ -32,19 +28,47 @@ export const SalesOrdersView: React.FC = () => {
     dispatchOrder,
   } = useApp();
 
+  const isSalesman = currentUser?.role === 'SALESMAN';
+  const canVerifyAndDispatch = Boolean(
+    currentUser && ['ADMIN', 'OWNER'].includes(currentUser.role)
+  );
+  const canCreateOrder = Boolean(
+    currentUser && ['SALESMAN', 'ADMIN', 'OWNER'].includes(currentUser.role)
+  );
+
+  const availableCustomers = useMemo(() => {
+    if (isSalesman && currentUser) {
+      return customers.filter((c) => c.assignedSalesmanId === currentUser.id);
+    }
+    return customers;
+  }, [customers, isSalesman, currentUser]);
+
+  const visibleOrders = useMemo(() => {
+    if (isSalesman && currentUser) {
+      return salesOrders.filter((o) => o.salesmanId === currentUser.id);
+    }
+    return salesOrders;
+  }, [salesOrders, isSalesman, currentUser]);
+
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [selectedCustomerId, setSelectedCustomerId] = useState(customers[0]?.id || '');
+  const [selectedCustomerId, setSelectedCustomerId] = useState(availableCustomers[0]?.id || '');
   const [selectedProductId, setSelectedProductId] = useState(products[0]?.id || '');
   const [quantity, setQuantity] = useState(150);
   const [orderNotes, setOrderNotes] = useState('');
   const [actionFeedback, setActionFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Dispatch details modal
-  const [dispatchModalOrder, setDispatchModalOrder] = useState<any | null>(null);
+  const [dispatchModalOrder, setDispatchModalOrder] = useState<SalesOrder | null>(null);
   const [vehicleNo, setVehicleNo] = useState('TN-45-AZ-1088');
   const [driverName, setDriverName] = useState('Ramasamy');
 
-  const selectedCustomer = customers.find((c) => c.id === selectedCustomerId);
+  useEffect(() => {
+    if (!availableCustomers.some((c) => c.id === selectedCustomerId)) {
+      setSelectedCustomerId(availableCustomers[0]?.id || '');
+    }
+  }, [availableCustomers, selectedCustomerId]);
+
+  const selectedCustomer = availableCustomers.find((c) => c.id === selectedCustomerId);
   const selectedProduct = products.find((p) => p.id === selectedProductId);
 
   const isInterstate = selectedCustomer?.state.trim().toLowerCase() !== 'tamil nadu';
@@ -57,16 +81,18 @@ export const SalesOrdersView: React.FC = () => {
       })
     : null;
 
-  const handleCreateOrder = (e: React.FormEvent) => {
+  const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCustomerId || !selectedProductId || quantity <= 0) {
+    const prodId = selectedProductId || products[0]?.id;
+    const custId = selectedCustomerId || availableCustomers[0]?.id;
+    if (!custId || !prodId || quantity <= 0) {
       setActionFeedback({ type: 'error', message: 'Please select a valid customer, product and positive quantity.' });
       return;
     }
 
-    const res = createSalesOrder({
-      customerId: selectedCustomerId,
-      productId: selectedProductId,
+    const res = await createSalesOrder({
+      customerId: custId,
+      productId: prodId,
       quantity,
       notes: orderNotes,
     });
@@ -81,40 +107,32 @@ export const SalesOrdersView: React.FC = () => {
     }
   };
 
-  const handleApprove = (orderId: string) => {
-    const res = approveSalesOrder(orderId);
-    if (res.success) {
-      setActionFeedback({ type: 'success', message: res.message });
-      setTimeout(() => setActionFeedback(null), 4000);
-    }
+  const handleApprove = async (orderId: string) => {
+    const res = await approveSalesOrder(orderId);
+    setActionFeedback({ type: res.success ? 'success' : 'error', message: res.message });
+    if (res.success) setTimeout(() => setActionFeedback(null), 4000);
   };
 
-  const handleReject = (orderId: string) => {
+  const handleReject = async (orderId: string) => {
     const reason = window.prompt('Enter rejection reason (e.g., Credit limit exceeded or invalid terms):');
     if (reason) {
-      const res = rejectSalesOrder(orderId, reason);
-      if (res.success) {
-        setActionFeedback({ type: 'success', message: res.message });
-        setTimeout(() => setActionFeedback(null), 4000);
-      }
+      const res = await rejectSalesOrder(orderId, reason);
+      setActionFeedback({ type: res.success ? 'success' : 'error', message: res.message });
+      if (res.success) setTimeout(() => setActionFeedback(null), 4000);
     }
   };
 
-  const handleGenerateInvoice = (orderId: string) => {
-    const res = generateInvoiceForOrder(orderId);
-    if (res.success) {
-      setActionFeedback({ type: 'success', message: res.message });
-      setTimeout(() => setActionFeedback(null), 5000);
-    } else {
-      setActionFeedback({ type: 'error', message: res.message });
-    }
+  const handleGenerateInvoice = async (orderId: string) => {
+    const res = await generateInvoiceForOrder(orderId);
+    setActionFeedback({ type: res.success ? 'success' : 'error', message: res.message });
+    if (res.success) setTimeout(() => setActionFeedback(null), 5000);
   };
 
-  const handleConfirmDispatch = (e: React.FormEvent) => {
+  const handleConfirmDispatch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!dispatchModalOrder) return;
 
-    const res = dispatchOrder(dispatchModalOrder.id, {
+    const res = await dispatchOrder(dispatchModalOrder.id, {
       vehicleNumber: vehicleNo,
       driverName: driverName,
       transporterName: 'Trichy Direct Fleet',
@@ -136,24 +154,27 @@ export const SalesOrdersView: React.FC = () => {
       {/* Header bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg font-bold text-slate-900 tracking-tight">Sales & Order Intake</h1>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-lg font-bold text-slate-900 tracking-tight">Sales &amp; Order Intake</h1>
             <Badge variant="outline">
               Available Finished Goods: {murukku ? `${murukku.currentStock} pkts` : '0'}
             </Badge>
+            {isSalesman && <Badge variant="info">Territory Filtered</Badge>}
           </div>
           <p className="text-xs text-slate-500 mt-1">
             Order placement &rarr; Admin verification &rarr; Tax Invoicing &rarr; Warehouse Dispatch.
           </p>
         </div>
 
-        <button
-          onClick={() => setIsModalOpen(true)}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          <span>New Sales Order</span>
-        </button>
+        {canCreateOrder && (
+          <button
+            onClick={() => setIsModalOpen(true)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>New Sales Order</span>
+          </button>
+        )}
       </div>
 
       {actionFeedback && (
@@ -180,7 +201,7 @@ export const SalesOrdersView: React.FC = () => {
             <ShoppingCart className="w-4 h-4 text-slate-500" />
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">Orders Register</h3>
           </div>
-          <span className="text-xs text-slate-500">{salesOrders.length} records</span>
+          <span className="text-xs text-slate-500">{visibleOrders.length} records</span>
         </div>
 
         <div className="overflow-x-auto">
@@ -189,28 +210,28 @@ export const SalesOrdersView: React.FC = () => {
               <tr>
                 <th className="px-4 py-3">Order #</th>
                 <th className="px-4 py-3">Date</th>
-                <th className="px-4 py-3">Customer & State</th>
-                <th className="px-4 py-3">Product & Qty</th>
+                <th className="px-4 py-3">Customer &amp; State</th>
+                <th className="px-4 py-3">Product &amp; Qty</th>
                 <th className="px-4 py-3">Taxable</th>
                 <th className="px-4 py-3">GST Split</th>
                 <th className="px-4 py-3">Total Amount</th>
                 <th className="px-4 py-3">Lifecycle Status</th>
-                <th className="px-4 py-3 text-right">Admin Actions</th>
+                <th className="px-4 py-3 text-right">{canVerifyAndDispatch ? 'Admin Actions' : 'Order Status'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {salesOrders.length === 0 ? (
+              {visibleOrders.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="px-4 py-12 text-center text-slate-400">
                     <ShoppingCart className="w-8 h-8 stroke-1 mx-auto mb-2 text-slate-300" />
                     <p className="text-sm font-medium">No sales orders found.</p>
                     <p className="text-xs text-slate-400 mt-1">
-                      Click "+ New Sales Order" or trigger the Benchmark scenario.
+                      Click &quot;+ New Sales Order&quot; or trigger the Benchmark scenario.
                     </p>
                   </td>
                 </tr>
               ) : (
-                salesOrders.map((order) => {
+                visibleOrders.map((order) => {
                   const item = order.items[0];
                   const product = products.find((p) => p.id === item?.productId);
                   const isStockShort = product ? product.currentStock < item.quantity : false;
@@ -240,7 +261,7 @@ export const SalesOrdersView: React.FC = () => {
                         <div className="text-[11px] text-slate-500">
                           {item?.quantity} packets @ ₹{item?.unitPrice}
                         </div>
-                        {isStockShort && order.status !== 'Dispatched' && (
+                        {isStockShort && order.status !== 'Dispatched' && order.status !== 'Rejected' && (
                           <div className="text-[10px] text-rose-600 font-bold flex items-center gap-1 mt-0.5">
                             <AlertTriangle className="w-3 h-3 text-rose-500" />
                             <span>
@@ -286,57 +307,59 @@ export const SalesOrdersView: React.FC = () => {
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                          {/* Step A: Submitted -> Approve or Reject */}
-                          {order.status === 'Submitted' && (
-                            <>
+                        {canVerifyAndDispatch ? (
+                          <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                            {order.status === 'Submitted' && (
+                              <>
+                                <button
+                                  onClick={() => handleApprove(order.id)}
+                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[11px] font-semibold"
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  onClick={() => handleReject(order.id)}
+                                  className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded text-[11px] font-semibold border border-rose-200"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            )}
+
+                            {order.status === 'Approved' && (
                               <button
-                                onClick={() => handleApprove(order.id)}
-                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[11px] font-semibold"
+                                onClick={() => handleGenerateInvoice(order.id)}
+                                className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[11px] font-semibold flex items-center gap-1 shadow-xs"
+                                title="Generate GST Tax Invoice and add to Accounts Receivable"
                               >
-                                Approve
+                                <Receipt className="w-3 h-3" />
+                                <span>Raise Invoice</span>
                               </button>
+                            )}
+
+                            {order.status === 'Invoiced' && (
                               <button
-                                onClick={() => handleReject(order.id)}
-                                className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded text-[11px] font-semibold border border-rose-200"
+                                onClick={() => setDispatchModalOrder(order)}
+                                className="px-2.5 py-1 bg-sky-600 hover:bg-sky-700 text-white rounded text-[11px] font-semibold flex items-center gap-1 shadow-xs"
+                                title="Record physical warehouse dispatch and deduct finished goods inventory"
                               >
-                                Reject
+                                <Truck className="w-3 h-3" />
+                                <span>Dispatch</span>
                               </button>
-                            </>
-                          )}
+                            )}
 
-                          {/* Step B: Approved -> Raise GST Tax Invoice */}
-                          {order.status === 'Approved' && (
-                            <button
-                              onClick={() => handleGenerateInvoice(order.id)}
-                              className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded text-[11px] font-semibold flex items-center gap-1 shadow-xs"
-                              title="Generate GST Tax Invoice and add to Accounts Receivable"
-                            >
-                              <Receipt className="w-3 h-3" />
-                              <span>Raise Invoice</span>
-                            </button>
-                          )}
-
-                          {/* Step C: Invoiced -> Warehouse Dispatch */}
-                          {order.status === 'Invoiced' && (
-                            <button
-                              onClick={() => setDispatchModalOrder(order)}
-                              className="px-2.5 py-1 bg-purple-600 hover:bg-purple-700 text-white rounded text-[11px] font-semibold flex items-center gap-1 shadow-xs"
-                              title="Record physical warehouse dispatch and deduct finished goods inventory"
-                            >
-                              <Truck className="w-3 h-3" />
-                              <span>Dispatch</span>
-                            </button>
-                          )}
-
-                          {/* Step D: Dispatched */}
-                          {order.status === 'Dispatched' && (
-                            <span className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
-                              <CheckCircle className="w-3.5 h-3.5" />
-                              <span>Fulfilled</span>
-                            </span>
-                          )}
-                        </div>
+                            {order.status === 'Dispatched' && (
+                              <span className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
+                                <CheckCircle className="w-3.5 h-3.5" />
+                                <span>Fulfilled</span>
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-500 font-medium">
+                            {order.status === 'Dispatched' ? 'Fulfilled' : `Awaiting Admin (${order.status})`}
+                          </span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -352,7 +375,7 @@ export const SalesOrdersView: React.FC = () => {
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         title="Create New Sales Order (Field Sales Intake)"
-        subtitle="Automatic pricing, state-based tax split & credit limit verification"
+        subtitle="Automatic pricing, state-based tax split & territory validation"
       >
         <form onSubmit={handleCreateOrder} className="space-y-4">
           <div>
@@ -363,7 +386,7 @@ export const SalesOrdersView: React.FC = () => {
               className="w-full text-xs p-2.5 border border-slate-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
               required
             >
-              {customers.map((c) => (
+              {availableCustomers.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name} ({c.state}) - Credit Limit: ₹{c.creditLimit}
                 </option>
@@ -402,6 +425,14 @@ export const SalesOrdersView: React.FC = () => {
               className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none font-semibold text-slate-900"
               required
             />
+            {selectedProduct && quantity > selectedProduct.currentStock && (
+              <p className="text-[11px] text-amber-700 mt-1 flex items-center gap-1">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Note: Order exceeds current finished stock by {quantity - selectedProduct.currentStock} packets (dispatch will flag shortage).
+                </span>
+              </p>
+            )}
           </div>
 
           {gstPreview && (
@@ -519,7 +550,7 @@ export const SalesOrdersView: React.FC = () => {
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold shadow-xs"
+                className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-semibold shadow-xs"
               >
                 Confirm Dispatch
               </button>

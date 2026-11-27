@@ -1,25 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { Badge } from '../components/ui/Badge';
-import {
-  FileSpreadsheet,
-  Download,
-  Calendar,
-  Filter,
-  DollarSign,
-  TrendingUp,
-  Percent,
-  CheckCircle,
-  FileText,
-  Calculator,
-  Boxes,
-  Truck,
-  Users,
-  Layers,
-  ArrowUpRight,
-  ArrowDownRight,
-} from 'lucide-react';
-import { exportAuditReportsToExcel } from '../lib/excelGenerator';
+import { FileSpreadsheet } from 'lucide-react';
+import { getAgingBucket } from '../lib/calculations';
 
 type ReportTab =
   | 'SALES_REGISTER'
@@ -42,23 +25,45 @@ export const ReportsView: React.FC = () => {
     purchases,
     rawMaterials,
     packagingMaterials,
-    suppliers,
   } = useApp();
 
   const [selectedReport, setSelectedReport] = useState<ReportTab>('SALES_REGISTER');
   const [isExporting, setIsExporting] = useState(false);
 
-  // Aggregated totals
-  const totalTaxableSales = invoices.reduce((acc, i) => acc + i.taxableAmount, 0);
-  const totalCGST = invoices.reduce((acc, i) => acc + i.cgstAmount, 0);
-  const totalSGST = invoices.reduce((acc, i) => acc + i.sgstAmount, 0);
-  const totalIGST = invoices.reduce((acc, i) => acc + i.igstAmount, 0);
-  const totalGrossSales = invoices.reduce((acc, i) => acc + i.grandTotal, 0);
-  const totalPurchasesValue = purchases.reduce((acc, p) => acc + p.grandTotal, 0);
+  const activeInvoices = useMemo(
+    () => invoices.filter((i) => i.status !== 'Cancelled'),
+    [invoices]
+  );
+
+  const totalTaxableSales = useMemo(
+    () => activeInvoices.reduce((acc, i) => acc + i.taxableAmount, 0),
+    [activeInvoices]
+  );
+  const totalCGST = useMemo(
+    () => activeInvoices.reduce((acc, i) => acc + i.cgstAmount, 0),
+    [activeInvoices]
+  );
+  const totalSGST = useMemo(
+    () => activeInvoices.reduce((acc, i) => acc + i.sgstAmount, 0),
+    [activeInvoices]
+  );
+  const totalIGST = useMemo(
+    () => activeInvoices.reduce((acc, i) => acc + i.igstAmount, 0),
+    [activeInvoices]
+  );
+  const totalGrossSales = useMemo(
+    () => activeInvoices.reduce((acc, i) => acc + i.grandTotal, 0),
+    [activeInvoices]
+  );
+  const totalPurchasesValue = useMemo(
+    () => purchases.reduce((acc, p) => acc + p.grandTotal, 0),
+    [purchases]
+  );
 
   const handleExportExcel = async () => {
     setIsExporting(true);
     try {
+      const { exportAuditReportsToExcel } = await import('../lib/excelGenerator');
       await exportAuditReportsToExcel({
         invoices,
         stockLedger,
@@ -80,12 +85,12 @@ export const ReportsView: React.FC = () => {
       {/* Header bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg font-bold text-slate-900 tracking-tight">Auditor & Statutory Tax Reports</h1>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-lg font-bold text-slate-900 tracking-tight">Auditor &amp; Statutory Tax Reports</h1>
             <Badge variant="info">FY 2026-27 Active</Badge>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Section 35(5) tax audit readiness, stock valuation, product costing & Excel multi-sheet export.
+            Section 35(5) tax audit readiness, stock valuation, product costing &amp; Excel multi-sheet export.
           </p>
         </div>
 
@@ -134,87 +139,29 @@ export const ReportsView: React.FC = () => {
       </div>
 
       {/* Report Selection Tabs (Section 4.6 Reports) */}
-      <div className="flex border-b border-slate-200 gap-1 overflow-x-auto pb-px">
-        <button
-          onClick={() => setSelectedReport('SALES_REGISTER')}
-          className={`pb-2.5 px-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
-            selectedReport === 'SALES_REGISTER'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          1. Detailed Sales Register
-        </button>
-        <button
-          onClick={() => setSelectedReport('CUSTOMER_SUMMARY')}
-          className={`pb-2.5 px-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
-            selectedReport === 'CUSTOMER_SUMMARY'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          2. Customer Summary
-        </button>
-        <button
-          onClick={() => setSelectedReport('PRODUCT_BREAKDOWN')}
-          className={`pb-2.5 px-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
-            selectedReport === 'PRODUCT_BREAKDOWN'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          3. Product Breakdown
-        </button>
-        <button
-          onClick={() => setSelectedReport('GSTR1')}
-          className={`pb-2.5 px-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
-            selectedReport === 'GSTR1'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          4. GSTR-1 Outward Supplies
-        </button>
-        <button
-          onClick={() => setSelectedReport('PURCHASE_REGISTER')}
-          className={`pb-2.5 px-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
-            selectedReport === 'PURCHASE_REGISTER'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          5. Purchase Register
-        </button>
-        <button
-          onClick={() => setSelectedReport('STOCK_SUMMARY')}
-          className={`pb-2.5 px-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
-            selectedReport === 'STOCK_SUMMARY'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          6. Stock Valuation
-        </button>
-        <button
-          onClick={() => setSelectedReport('COSTING')}
-          className={`pb-2.5 px-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
-            selectedReport === 'COSTING'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          7. Batch Costing Sheet
-        </button>
-        <button
-          onClick={() => setSelectedReport('RECEIVABLES')}
-          className={`pb-2.5 px-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
-            selectedReport === 'RECEIVABLES'
-              ? 'border-blue-600 text-blue-600'
-              : 'border-transparent text-slate-500 hover:text-slate-700'
-          }`}
-        >
-          8. Receivables Aging
-        </button>
+      <div className="flex flex-wrap border-b border-slate-200 gap-x-2 gap-y-1 pb-px">
+        {[
+          { id: 'SALES_REGISTER' as ReportTab, label: '1. Detailed Sales Register' },
+          { id: 'CUSTOMER_SUMMARY' as ReportTab, label: '2. Customer Summary' },
+          { id: 'PRODUCT_BREAKDOWN' as ReportTab, label: '3. Product Breakdown' },
+          { id: 'GSTR1' as ReportTab, label: '4. GSTR-1 Outward Supplies' },
+          { id: 'PURCHASE_REGISTER' as ReportTab, label: '5. Purchase Register' },
+          { id: 'STOCK_SUMMARY' as ReportTab, label: '6. Stock Valuation' },
+          { id: 'COSTING' as ReportTab, label: '7. Batch Costing Sheet' },
+          { id: 'RECEIVABLES' as ReportTab, label: '8. Receivables Aging' },
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setSelectedReport(tab.id)}
+            className={`pb-2.5 px-3 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors ${
+              selectedReport === tab.id
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
       {/* REPORT 1: DETAILED SALES REGISTER */}
@@ -291,7 +238,7 @@ export const ReportsView: React.FC = () => {
         <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="p-4 border-b border-slate-100">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">Customer-wise Sales Summary</h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">Aggregated revenue, tax, collections and net outstanding per trade partner</p>
+            <p className="text-[11px] text-slate-500 mt-0.5">Aggregated active revenue, tax, collections and net outstanding per trade partner</p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-700">
@@ -300,7 +247,7 @@ export const ReportsView: React.FC = () => {
                   <th className="px-4 py-3">Customer Code</th>
                   <th className="px-4 py-3">Customer Name</th>
                   <th className="px-4 py-3">State</th>
-                  <th className="px-4 py-3">Total Invoices</th>
+                  <th className="px-4 py-3">Active Invoices</th>
                   <th className="px-4 py-3">Taxable Sales (₹)</th>
                   <th className="px-4 py-3">Total GST (₹)</th>
                   <th className="px-4 py-3">Gross Invoiced (₹)</th>
@@ -310,7 +257,7 @@ export const ReportsView: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {customers.map((c) => {
-                  const custInvoices = invoices.filter((i) => i.customerId === c.id);
+                  const custInvoices = activeInvoices.filter((i) => i.customerId === c.id);
                   const taxable = custInvoices.reduce((a, b) => a + b.taxableAmount, 0);
                   const gst = custInvoices.reduce((a, b) => a + b.cgstAmount + b.sgstAmount + b.igstAmount, 0);
                   const gross = custInvoices.reduce((a, b) => a + b.grandTotal, 0);
@@ -341,7 +288,7 @@ export const ReportsView: React.FC = () => {
         <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="p-4 border-b border-slate-100">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">Product-wise Sales Breakdown</h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">Sales volumes in consumer packets and shipping cartons</p>
+            <p className="text-[11px] text-slate-500 mt-0.5">Active sales volumes in consumer packets and shipping cartons</p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-700">
@@ -361,7 +308,7 @@ export const ReportsView: React.FC = () => {
                 {products.map((p) => {
                   let totalPkts = 0;
                   let totalRev = 0;
-                  invoices.forEach((inv) => {
+                  activeInvoices.forEach((inv) => {
                     inv.items.forEach((item) => {
                       if (item.productId === p.id) {
                         totalPkts += item.quantity;
@@ -401,7 +348,7 @@ export const ReportsView: React.FC = () => {
               <h3 className="text-sm font-bold text-slate-900">GSTR-1 Outward Supplies Summary</h3>
               <p className="text-xs text-slate-500">Classification by Intra-State (B2B 4A) vs Inter-State (B2B 4B)</p>
             </div>
-            <Badge variant="info">HSN 1905 (Murukku & Namkeen)</Badge>
+            <Badge variant="info">HSN 1905 (Murukku &amp; Namkeen)</Badge>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -413,7 +360,7 @@ export const ReportsView: React.FC = () => {
                 <div className="flex justify-between">
                   <span>Taxable Turnover:</span>
                   <span className="font-semibold text-slate-900">
-                    ₹{invoices.filter((i) => !i.isInterstate).reduce((a, b) => a + b.taxableAmount, 0).toFixed(2)}
+                    ₹{activeInvoices.filter((i) => !i.isInterstate).reduce((a, b) => a + b.taxableAmount, 0).toFixed(2)}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -435,7 +382,7 @@ export const ReportsView: React.FC = () => {
                 <div className="flex justify-between">
                   <span>Taxable Turnover:</span>
                   <span className="font-semibold">
-                    ₹{invoices.filter((i) => i.isInterstate).reduce((a, b) => a + b.taxableAmount, 0).toFixed(2)}
+                    ₹{activeInvoices.filter((i) => i.isInterstate).reduce((a, b) => a + b.taxableAmount, 0).toFixed(2)}
                   </span>
                 </div>
                 <div className="flex justify-between">
@@ -447,7 +394,7 @@ export const ReportsView: React.FC = () => {
           </div>
 
           {/* HSN Summary Table */}
-          <div className="pt-2 border-t border-slate-100">
+          <div className="pt-2 border-t border-slate-100 overflow-x-auto">
             <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2">HSN Wise Summary of Outward Supplies</h4>
             <table className="w-full text-left text-xs text-slate-700">
               <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200">
@@ -466,9 +413,11 @@ export const ReportsView: React.FC = () => {
               <tbody>
                 <tr className="border-b border-slate-100">
                   <td className="px-3 py-2 font-mono font-bold">1905</td>
-                  <td className="px-3 py-2">Murukku, Savouries & Namkeen</td>
+                  <td className="px-3 py-2">Murukku, Savouries &amp; Namkeen</td>
                   <td className="px-3 py-2">PKT</td>
-                  <td className="px-3 py-2 font-mono">{invoices.reduce((a, i) => a + i.items.reduce((b, it) => b + it.quantity, 0), 0)}</td>
+                  <td className="px-3 py-2 font-mono">
+                    {activeInvoices.reduce((a, i) => a + i.items.reduce((b, it) => b + it.quantity, 0), 0)}
+                  </td>
                   <td className="px-3 py-2 font-bold">₹{totalGrossSales.toFixed(2)}</td>
                   <td className="px-3 py-2 font-semibold">₹{totalTaxableSales.toFixed(2)}</td>
                   <td className="px-3 py-2 text-amber-800 font-semibold">₹{totalIGST.toFixed(2)}</td>
@@ -486,7 +435,7 @@ export const ReportsView: React.FC = () => {
         <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="p-4 border-b border-slate-100 flex items-center justify-between">
             <div>
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">Purchase Register (Raw Materials)</h3>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">Purchase Register (Raw &amp; Packaging Materials)</h3>
               <p className="text-[11px] text-slate-500 mt-0.5">Procurement records and weighted average cost revaluation history</p>
             </div>
             <span className="text-xs text-slate-500 font-medium">Total: ₹{totalPurchasesValue.toFixed(2)}</span>
@@ -502,7 +451,7 @@ export const ReportsView: React.FC = () => {
                   <th className="px-4 py-3">Quantity</th>
                   <th className="px-4 py-3">Unit Rate (₹)</th>
                   <th className="px-4 py-3">Total Cost (₹)</th>
-                  <th className="px-4 py-3">Updated WAC (₹)</th>
+                  <th className="px-4 py-3">Current Valuation Rate (₹)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -516,19 +465,21 @@ export const ReportsView: React.FC = () => {
                   purchases.map((p) => {
                     const item = p.items[0];
                     const rm = item ? rawMaterials.find((r) => r.id === item.itemId) : null;
+                    const pkg = item ? packagingMaterials.find((pk) => pk.id === item.itemId) : null;
+                    const rate = rm ? rm.weightedAvgCost : pkg ? pkg.standardCost : item?.unitRate ?? 0;
                     return (
                       <tr key={p.id} className="hover:bg-slate-50/80">
                         <td className="px-4 py-3 font-mono font-bold text-slate-900">{p.purchaseNumber}</td>
                         <td className="px-4 py-3 text-slate-500">{p.purchaseDate}</td>
                         <td className="px-4 py-3 font-medium">{p.supplierName}</td>
-                        <td className="px-4 py-3 font-semibold">{item?.itemName || 'Flour'}</td>
+                        <td className="px-4 py-3 font-semibold">{item?.itemName || '-'}</td>
                         <td className="px-4 py-3 font-mono font-bold text-blue-700">
                           {item ? `${item.quantity} ${item.unit}` : '-'}
                         </td>
                         <td className="px-4 py-3 font-mono">₹{item?.unitRate.toFixed(2) || '0.00'}</td>
                         <td className="px-4 py-3 font-bold text-slate-900">₹{p.grandTotal.toFixed(2)}</td>
                         <td className="px-4 py-3 font-mono font-bold text-emerald-700">
-                          ₹{(rm?.weightedAvgCost ?? 43.125).toFixed(3)}/{item?.unit || 'kg'}
+                          ₹{rate.toFixed(3)}/{item?.unit || 'unit'}
                         </td>
                       </tr>
                     );
@@ -545,13 +496,12 @@ export const ReportsView: React.FC = () => {
         <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-6 space-y-6">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">Stock Summary & Inventory Valuation</h3>
+              <h3 className="text-sm font-bold text-slate-900">Stock Summary &amp; Inventory Valuation</h3>
               <p className="text-xs text-slate-500">Valuation based on Weighted Average Cost (Raw Materials) and Batch Unit Cost (Finished Goods)</p>
             </div>
             <Badge variant="success">WAC Method</Badge>
           </div>
 
-          {/* Raw Materials Valuation */}
           <div>
             <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2">1. Raw Materials Inventory</h4>
             <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -582,7 +532,6 @@ export const ReportsView: React.FC = () => {
             </div>
           </div>
 
-          {/* Packaging Materials Valuation */}
           <div>
             <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2">2. Packaging Materials Inventory</h4>
             <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -613,7 +562,6 @@ export const ReportsView: React.FC = () => {
             </div>
           </div>
 
-          {/* Finished Goods Valuation */}
           <div>
             <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2">3. Finished Goods Inventory</h4>
             <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -623,20 +571,20 @@ export const ReportsView: React.FC = () => {
                     <th className="px-3 py-2">Product Name</th>
                     <th className="px-3 py-2">Current Stock</th>
                     <th className="px-3 py-2">Unit</th>
-                    <th className="px-3 py-2">Standard Cost (₹)</th>
+                    <th className="px-3 py-2">Unit Cost (₹)</th>
                     <th className="px-3 py-2">Selling Price (₹)</th>
                     <th className="px-3 py-2">Stock Valuation (₹)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {products.map((fg) => {
-                    const fgCost = fg.standardCost || (productionRuns[0]?.costPerPacket ?? 31.14);
+                    const fgCost = fg.standardCost ?? productionRuns[0]?.costPerPacket ?? 31.0;
                     return (
                       <tr key={fg.id}>
                         <td className="px-3 py-2 font-medium">{fg.name}</td>
                         <td className="px-3 py-2 font-mono font-bold text-blue-700">{fg.currentStock} pkts</td>
                         <td className="px-3 py-2">{fg.unit}</td>
-                        <td className="px-3 py-2 font-mono">₹{fgCost.toFixed(2)}</td>
+                        <td className="px-3 py-2 font-mono">₹{fgCost.toFixed(4)}</td>
                         <td className="px-3 py-2 font-mono">₹{fg.sellingPrice.toFixed(2)}</td>
                         <td className="px-3 py-2 font-bold text-emerald-700">
                           ₹{(fg.currentStock * fgCost).toFixed(2)}
@@ -656,7 +604,7 @@ export const ReportsView: React.FC = () => {
         <div className="bg-white rounded-xl border border-slate-200 shadow-xs p-6 space-y-4">
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">Unit Costing & Gross Margin Analysis</h3>
+              <h3 className="text-sm font-bold text-slate-900">Unit Costing &amp; Gross Margin Analysis</h3>
               <p className="text-xs text-slate-500">Weighted Average Raw Materials + Packaging + Direct Overheads</p>
             </div>
             <Badge variant="success">Standard Benchmark Method</Badge>
@@ -689,7 +637,7 @@ export const ReportsView: React.FC = () => {
                     <span className="text-[10px] text-slate-400">Shop floor batch wages</span>
                   </div>
                   <div className="bg-white p-3 rounded-lg border border-slate-200">
-                    <span className="text-slate-500 text-[11px]">Gas & Power:</span>
+                    <span className="text-slate-500 text-[11px]">Gas &amp; Power:</span>
                     <p className="font-bold text-slate-900 mt-0.5">₹{run.powerGasCost.toFixed(2)}</p>
                     <span className="text-[10px] text-slate-400">Frying energy overheads</span>
                   </div>
@@ -709,7 +657,7 @@ export const ReportsView: React.FC = () => {
                       <span className="text-slate-600">Gross Margin: </span>
                       <span className="font-bold text-emerald-700 text-sm">
                         ₹{((product?.sellingPrice || 50) - run.costPerPacket).toFixed(2)} (
-                        {((( (product?.sellingPrice || 50) - run.costPerPacket) / (product?.sellingPrice || 50)) * 100).toFixed(2)}%)
+                        {((((product?.sellingPrice || 50) - run.costPerPacket) / (product?.sellingPrice || 50)) * 100).toFixed(2)}%)
                       </span>
                     </div>
                   </div>
@@ -724,53 +672,62 @@ export const ReportsView: React.FC = () => {
       {selectedReport === 'RECEIVABLES' && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
           <div className="p-4 border-b border-slate-100">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">Receivables Aging & Credit Exposure</h3>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">Receivables Aging &amp; Credit Exposure</h3>
             <p className="text-[11px] text-slate-500 mt-0.5">Aging breakdown in 30-day buckets with credit limit breach detection</p>
           </div>
-          <table className="w-full text-left text-xs text-slate-700">
-            <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200">
-              <tr>
-                <th className="px-4 py-3">Customer Code</th>
-                <th className="px-4 py-3">Customer Name</th>
-                <th className="px-4 py-3">Total Invoiced</th>
-                <th className="px-4 py-3">Total Collections</th>
-                <th className="px-4 py-3">Outstanding Balance</th>
-                <th className="px-4 py-3">0-30 Days</th>
-                <th className="px-4 py-3">31-60 Days</th>
-                <th className="px-4 py-3">61-90 Days</th>
-                <th className="px-4 py-3">90+ Days</th>
-                <th className="px-4 py-3">Credit Limit Check</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {customers.map((c) => {
-                const customerInvoices = invoices.filter((i) => i.customerId === c.id);
-                const invoicedTotal = customerInvoices.reduce((a, b) => a + b.grandTotal, 0);
-                const paidTotal = customerInvoices.reduce((a, b) => a + b.paidAmount, 0);
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-700">
+              <thead className="bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-200">
+                <tr>
+                  <th className="px-4 py-3">Customer Code</th>
+                  <th className="px-4 py-3">Customer Name</th>
+                  <th className="px-4 py-3">Total Invoiced</th>
+                  <th className="px-4 py-3">Total Collections</th>
+                  <th className="px-4 py-3">Outstanding Balance</th>
+                  <th className="px-4 py-3">0-30 Days</th>
+                  <th className="px-4 py-3">31-60 Days</th>
+                  <th className="px-4 py-3">61-90 Days</th>
+                  <th className="px-4 py-3">90+ Days</th>
+                  <th className="px-4 py-3">Credit Limit Check</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {customers.map((c) => {
+                  const customerInvoices = activeInvoices.filter((i) => i.customerId === c.id);
+                  const invoicedTotal = customerInvoices.reduce((a, b) => a + b.grandTotal, 0);
+                  const paidTotal = customerInvoices.reduce((a, b) => a + b.paidAmount, 0);
+                  const buckets = { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 };
+                  customerInvoices.forEach((inv) => {
+                    if (inv.balanceAmount > 0) {
+                      const b = getAgingBucket(inv.invoiceDate);
+                      buckets[b] += inv.balanceAmount;
+                    }
+                  });
 
-                return (
-                  <tr key={c.id} className="hover:bg-slate-50/80">
-                    <td className="px-4 py-3 font-mono font-semibold">{c.code}</td>
-                    <td className="px-4 py-3 font-medium text-slate-900">{c.name}</td>
-                    <td className="px-4 py-3 font-semibold">₹{invoicedTotal.toFixed(2)}</td>
-                    <td className="px-4 py-3 text-emerald-700 font-semibold">₹{paidTotal.toFixed(2)}</td>
-                    <td className="px-4 py-3 font-mono font-bold text-rose-600 text-sm">
-                      ₹{c.outstandingBalance.toFixed(2)}
-                    </td>
-                    <td className="px-4 py-3 font-medium">₹{c.outstandingBalance.toFixed(2)}</td>
-                    <td className="px-4 py-3 text-slate-400">₹0.00</td>
-                    <td className="px-4 py-3 text-slate-400">₹0.00</td>
-                    <td className="px-4 py-3 text-slate-400">₹0.00</td>
-                    <td className="px-4 py-3">
-                      <Badge variant={c.outstandingBalance <= c.creditLimit ? 'success' : 'danger'}>
-                        {c.outstandingBalance <= c.creditLimit ? 'Within Limit' : 'Exceeded Limit'}
-                      </Badge>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                  return (
+                    <tr key={c.id} className="hover:bg-slate-50/80">
+                      <td className="px-4 py-3 font-mono font-semibold">{c.code}</td>
+                      <td className="px-4 py-3 font-medium text-slate-900">{c.name}</td>
+                      <td className="px-4 py-3 font-semibold">₹{invoicedTotal.toFixed(2)}</td>
+                      <td className="px-4 py-3 text-emerald-700 font-semibold">₹{paidTotal.toFixed(2)}</td>
+                      <td className="px-4 py-3 font-mono font-bold text-rose-600 text-sm">
+                        ₹{c.outstandingBalance.toFixed(2)}
+                      </td>
+                      <td className="px-4 py-3 font-medium">₹{buckets['0-30'].toFixed(2)}</td>
+                      <td className="px-4 py-3 text-slate-500">₹{buckets['31-60'].toFixed(2)}</td>
+                      <td className="px-4 py-3 text-slate-500">₹{buckets['61-90'].toFixed(2)}</td>
+                      <td className="px-4 py-3 text-slate-500">₹{buckets['90+'].toFixed(2)}</td>
+                      <td className="px-4 py-3">
+                        <Badge variant={c.outstandingBalance <= c.creditLimit ? 'success' : 'danger'}>
+                          {c.outstandingBalance <= c.creditLimit ? 'Within Limit' : 'Exceeded Limit'}
+                        </Badge>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

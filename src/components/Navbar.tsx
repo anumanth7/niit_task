@@ -1,45 +1,34 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { UserRole } from '../types';
 import {
   Factory,
   RotateCcw,
   Play,
-  UserCheck,
   CheckCircle2,
   Menu,
-  X,
-  HelpCircle,
-  Database,
+  LogOut,
 } from 'lucide-react';
 
 interface NavbarProps {
   onToggleSidebar?: () => void;
-  onOpenHelp?: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, onOpenHelp }) => {
-  const { currentUser, setRole, allUsers, resetToBenchmark, runFullBenchmarkScenario, language, setLanguage } = useApp();
+export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar }) => {
+  const { currentUser, logout, resetToBenchmark, runFullBenchmarkScenario, isSyncing, language, setLanguage } = useApp();
   const [benchmarkStatus, setBenchmarkStatus] = useState<string | null>(null);
   const [showConfirmReset, setShowConfirmReset] = useState(false);
 
-  const roles: { role: UserRole; label: string; desc: string }[] = [
-    { role: 'SALESMAN', label: 'Salesman', desc: 'Mobile order intake & tracking' },
-    { role: 'ADMIN', label: 'Admin', desc: 'Order verification, billing & dispatch' },
-    { role: 'PRODUCTION', label: 'Production', desc: 'BOM, batch runs & variance' },
-    { role: 'AUDITOR', label: 'Auditor', desc: 'Read-only audit ledgers & exports' },
-    { role: 'OWNER', label: 'Owner', desc: 'Executive KPI & costing overview' },
-  ];
+  if (!currentUser) return null;
 
-  const handleRunBenchmark = () => {
-    setBenchmarkStatus('Executing benchmark steps...');
-    setTimeout(() => {
-      const res = runFullBenchmarkScenario();
-      if (res.success) {
-        setBenchmarkStatus('Benchmark executed: 9 steps verified!');
-        setTimeout(() => setBenchmarkStatus(null), 4000);
-      }
-    }, 300);
+  const handleRunBenchmark = async () => {
+    setBenchmarkStatus('Executing Steps 1–9...');
+    const res = await runFullBenchmarkScenario();
+    if (res.success) {
+      setBenchmarkStatus('Benchmark executed: Steps 1–9 verified!');
+      setTimeout(() => setBenchmarkStatus(null), 4000);
+    } else {
+      setBenchmarkStatus(null);
+    }
   };
 
   return (
@@ -50,6 +39,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, onOpenHelp }) =
           <div className="flex items-center gap-3">
             <button
               onClick={onToggleSidebar}
+              aria-label="Toggle navigation menu"
               className="md:hidden p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg"
             >
               <Menu className="w-5 h-5" />
@@ -57,7 +47,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, onOpenHelp }) =
 
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shadow-sm">
-                <Factory className="w-5 h-5" />
+                <Factory className="w-5 h-5" aria-hidden="true" />
               </div>
               <div>
                 <div className="flex items-center gap-2">
@@ -73,18 +63,18 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, onOpenHelp }) =
             </div>
           </div>
 
-          {/* Quick Benchmark Controls */}
+          {/* Right Actions: Benchmark, Reset, Language, Authenticated User & Logout */}
           <div className="flex items-center gap-2 sm:gap-3">
             {benchmarkStatus ? (
-              <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-lg font-medium animate-pulse">
+              <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-lg font-medium">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                 <span>{benchmarkStatus}</span>
               </div>
             ) : (
               <button
                 onClick={handleRunBenchmark}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-sm transition-all"
-                title="Automatically runs Step 1 to Step 9 of the mandatory benchmark"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-sm transition-colors"
+                title="Runs Step 1 to Step 9 of the mandatory Section 5 benchmark"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 <span className="hidden sm:inline">Run Benchmark</span>
@@ -104,37 +94,34 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, onOpenHelp }) =
             {/* Language Toggle (English / Tamil) */}
             <button
               onClick={() => setLanguage(language === 'en' ? 'ta' : 'en')}
-              className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-lg text-xs font-bold transition-colors shadow-2xs"
+              className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 rounded-lg text-xs font-bold transition-colors"
               title="Toggle English / தமிழ் shop floor language"
             >
               {language === 'en' ? 'தமிழ்' : 'English'}
             </button>
 
-            {/* Role Switcher Pill Dropdown */}
-            <div className="relative flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200">
-              <span className="text-[11px] font-semibold text-slate-500 px-2 hidden lg:inline">Role:</span>
-              <select
-                value={currentUser.role}
-                onChange={(e) => setRole(e.target.value as UserRole)}
-                className="bg-transparent text-xs font-semibold text-slate-800 pr-4 py-1 border-0 focus:ring-0 cursor-pointer outline-none"
-              >
-                {roles.map((r) => (
-                  <option key={r.role} value={r.role}>
-                    {r.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {/* Authenticated User Badge */}
+            <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
+              <div className="hidden sm:flex items-center gap-2">
+                <div className="w-7 h-7 rounded-full bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center font-bold text-xs">
+                  {currentUser.fullName.charAt(0)}
+                </div>
+                <div className="text-left">
+                  <p className="text-xs font-semibold text-slate-800 leading-tight">
+                    {currentUser.fullName.split(' (')[0]}
+                  </p>
+                  <p className="text-[10px] font-bold text-blue-700 uppercase">{currentUser.role}</p>
+                </div>
+              </div>
 
-            {/* User Profile Avatar */}
-            <div className="hidden lg:flex items-center gap-2 pl-2 border-l border-slate-200 text-right">
-              <div className="w-7 h-7 rounded-full bg-slate-200 border border-slate-300 text-slate-700 flex items-center justify-center font-bold text-xs">
-                {currentUser.fullName.charAt(0)}
-              </div>
-              <div className="text-left">
-                <p className="text-xs font-semibold text-slate-800 leading-tight">{currentUser.fullName.split(' ')[0]}</p>
-                <p className="text-[10px] text-slate-500">{currentUser.role}</p>
-              </div>
+              <button
+                onClick={logout}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 hover:border-rose-200 rounded-lg text-xs font-semibold transition-colors"
+                title="Sign out and return to Login page"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Sign Out</span>
+              </button>
             </div>
           </div>
         </div>
@@ -142,11 +129,11 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, onOpenHelp }) =
 
       {/* Confirmation Modal for Reset */}
       {showConfirmReset && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50">
           <div className="bg-white rounded-xl max-w-sm w-full p-5 shadow-xl border border-slate-200">
             <h4 className="text-sm font-bold text-slate-900">Reset Database to Opening Stock?</h4>
             <p className="text-xs text-slate-600 mt-2">
-              This will clear purchases, orders, and production runs, resetting Flour to 100 kg, Oil to 30 L, and Murukku to 50 packets.
+              This will clear purchases, orders, and production runs, resetting Flour to 100 kg, Oil to 30 L, Spice to 5 kg, Pouches to 500, Cartons to 30, and Murukku to 50 packets.
             </p>
             <div className="mt-4 flex justify-end gap-2">
               <button
@@ -156,13 +143,14 @@ export const Navbar: React.FC<NavbarProps> = ({ onToggleSidebar, onOpenHelp }) =
                 Cancel
               </button>
               <button
-                onClick={() => {
-                  resetToBenchmark();
+                disabled={isSyncing}
+                onClick={async () => {
+                  await resetToBenchmark();
                   setShowConfirmReset(false);
                 }}
-                className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-sm"
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-60 rounded-lg shadow-sm"
               >
-                Confirm Reset
+                {isSyncing ? 'Resetting...' : 'Confirm Reset'}
               </button>
             </div>
           </div>

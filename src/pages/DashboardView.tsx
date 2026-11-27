@@ -1,16 +1,13 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { MetricCard } from '../components/ui/MetricCard';
 import { Badge } from '../components/ui/Badge';
+import { ActiveTab } from '../components/Sidebar';
 import {
   TrendingUp,
   Package,
   Boxes,
-  AlertTriangle,
   Receipt,
-  Users,
-  CheckCircle,
-  Clock,
   ArrowUpRight,
   ShieldAlert,
 } from 'lucide-react';
@@ -21,54 +18,81 @@ import {
   YAxis,
   Tooltip,
   ResponsiveContainer,
-  PieChart,
-  Pie,
-  Cell,
   Legend,
 } from 'recharts';
 
-export const DashboardView: React.FC<{ onNavigate: (tab: any) => void }> = ({ onNavigate }) => {
+export const DashboardView: React.FC<{ onNavigate: (tab: ActiveTab) => void }> = ({ onNavigate }) => {
   const {
     currentUser,
     products,
     rawMaterials,
-    packagingMaterials,
     salesOrders,
     invoices,
     productionRuns,
     customers,
   } = useApp();
 
-  // Financial Metrics
-  const totalRevenue = invoices.reduce((acc, inv) => acc + inv.grandTotal, 0);
-  const totalOutstanding = customers.reduce((acc, c) => acc + c.outstandingBalance, 0);
-  const totalGoodPacketsProduced = productionRuns.reduce((acc, r) => acc + r.actualGoodOutput, 0);
+  if (!currentUser) return null;
 
-  // Status Counts
-  const pendingOrders = salesOrders.filter((o) => o.status === 'Submitted' || o.status === 'Under Review');
-  const dispatchedOrders = salesOrders.filter((o) => o.status === 'Dispatched');
-  const flaggedRuns = productionRuns.filter((r) => r.isYieldFlagged);
+  const isSalesman = currentUser.role === 'SALESMAN';
 
-  // Murukku Stock
+  const visibleOrders = useMemo(
+    () => (isSalesman ? salesOrders.filter((o) => o.salesmanId === currentUser.id) : salesOrders),
+    [salesOrders, isSalesman, currentUser.id]
+  );
+
+  const activeInvoices = useMemo(
+    () => invoices.filter((inv) => inv.status !== 'Cancelled'),
+    [invoices]
+  );
+
+  const totalRevenue = useMemo(
+    () => activeInvoices.reduce((acc, inv) => acc + inv.grandTotal, 0),
+    [activeInvoices]
+  );
+
+  const totalOutstanding = useMemo(
+    () => customers.reduce((acc, c) => acc + c.outstandingBalance, 0),
+    [customers]
+  );
+
+  const totalGoodPacketsProduced = useMemo(
+    () => productionRuns.reduce((acc, r) => acc + r.actualGoodOutput, 0),
+    [productionRuns]
+  );
+
+  const flaggedRuns = useMemo(
+    () => productionRuns.filter((r) => r.isYieldFlagged),
+    [productionRuns]
+  );
+
   const murukku = products.find((p) => p.code === 'FG-MURUKKU-200G') || products[0];
 
-  // Chart Data: Raw Material Stocks vs Reorder Level
-  const stockChartData = rawMaterials.map((rm) => ({
-    name: rm.name.split(' ')[0],
-    Current: rm.currentStock,
-    Reorder: rm.reorderLevel,
-    unit: rm.unit,
-  }));
+  const stockChartData = useMemo(
+    () =>
+      rawMaterials.map((rm) => ({
+        name: rm.name.split(' ')[0],
+        Current: rm.currentStock,
+        Reorder: rm.reorderLevel,
+        unit: rm.unit,
+      })),
+    [rawMaterials]
+  );
 
-  // Chart Data: Production Runs Yield Comparison
-  const productionChartData = productionRuns.slice(0, 5).map((run) => ({
-    run: run.runNumber,
-    Output: run.actualGoodOutput,
-    Expected: run.expectedOutput,
-    Damaged: run.damagedPouches,
-  }));
+  const productionChartData = useMemo(
+    () =>
+      productionRuns.slice(0, 5).map((run) => ({
+        run: run.runNumber,
+        Output: run.actualGoodOutput,
+        Expected: run.expectedOutput,
+        Damaged: run.damagedPouches,
+      })),
+    [productionRuns]
+  );
 
-  const COLORS = ['#2563eb', '#10b981', '#f59e0b', '#ef4444'];
+  const canViewInventory = ['ADMIN', 'PRODUCTION', 'AUDITOR', 'OWNER'].includes(currentUser.role);
+  const canViewProduction = ['ADMIN', 'PRODUCTION', 'OWNER'].includes(currentUser.role);
+  const canViewSales = ['SALESMAN', 'ADMIN', 'OWNER'].includes(currentUser.role);
 
   return (
     <div className="space-y-6">
@@ -86,7 +110,7 @@ export const DashboardView: React.FC<{ onNavigate: (tab: any) => void }> = ({ on
             <Badge variant="info">{currentUser.role}</Badge>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Logged in as <span className="font-semibold text-slate-700">{currentUser.fullName}</span> ({currentUser.email}).
+            Signed in as <span className="font-semibold text-slate-700">{currentUser.fullName}</span> ({currentUser.email}).
             Continuous stock ledger reconciliation active.
           </p>
         </div>
@@ -127,7 +151,7 @@ export const DashboardView: React.FC<{ onNavigate: (tab: any) => void }> = ({ on
         <MetricCard
           title="Finished Murukku Stock"
           value={`${murukku?.currentStock || 0} pkts`}
-          subtitle={`Benchmark target: 88 pkts after Retailer A dispatch`}
+          subtitle="Benchmark target: 88 pkts after Retailer A dispatch"
           icon={Package}
           badge={{
             text: (murukku?.currentStock || 0) <= 50 ? 'Low Stock' : 'In Stock',
@@ -138,7 +162,7 @@ export const DashboardView: React.FC<{ onNavigate: (tab: any) => void }> = ({ on
         <MetricCard
           title="Total Invoiced Revenue"
           value={`₹${totalRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`}
-          subtitle={`${invoices.length} posted GST tax invoices`}
+          subtitle={`${activeInvoices.length} active GST tax invoices`}
           icon={TrendingUp}
           badge={{ text: 'GST 5% Active', variant: 'info' }}
         />
@@ -176,15 +200,19 @@ export const DashboardView: React.FC<{ onNavigate: (tab: any) => void }> = ({ on
             </h4>
             <p className="text-xs text-rose-700 mt-0.5">
               Run <span className="font-semibold">{flaggedRuns[0].runNumber}</span> recorded a yield variance of{' '}
-              <span className="font-bold">{flaggedRuns[0].yieldVariancePct}%</span> (expected 200 packets, actual {flaggedRuns[0].actualGoodOutput} good packets, 6 damaged pouches).
+              <span className="font-bold">{flaggedRuns[0].yieldVariancePct}%</span> (expected{' '}
+              {flaggedRuns[0].expectedOutput} packets, actual {flaggedRuns[0].actualGoodOutput} good packets,{' '}
+              {flaggedRuns[0].damagedPouches} damaged pouches).
             </p>
           </div>
-          <button
-            onClick={() => onNavigate('production')}
-            className="text-xs font-semibold text-rose-800 hover:text-rose-900 underline shrink-0"
-          >
-            Inspect Batch
-          </button>
+          {canViewProduction && (
+            <button
+              onClick={() => onNavigate('production')}
+              className="text-xs font-semibold text-rose-800 hover:text-rose-900 underline shrink-0"
+            >
+              Inspect Batch
+            </button>
+          )}
         </div>
       )}
 
@@ -197,9 +225,11 @@ export const DashboardView: React.FC<{ onNavigate: (tab: any) => void }> = ({ on
               <h3 className="text-sm font-bold text-slate-900">Raw Material Inventory Levels</h3>
               <p className="text-xs text-slate-500">Current Stock vs Reorder Level</p>
             </div>
-            <button onClick={() => onNavigate('inventory')} className="text-xs font-semibold text-blue-600 hover:underline">
-              Stock Ledger &rarr;
-            </button>
+            {canViewInventory && (
+              <button onClick={() => onNavigate('inventory')} className="text-xs font-semibold text-blue-600 hover:underline">
+                Stock Ledger &rarr;
+              </button>
+            )}
           </div>
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
@@ -207,12 +237,15 @@ export const DashboardView: React.FC<{ onNavigate: (tab: any) => void }> = ({ on
                 <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                 <YAxis tick={{ fontSize: 11 }} />
                 <Tooltip
-                  formatter={(val: any, name: any, item: any) => [`${val} ${item.payload.unit}`, name]}
+                  formatter={(val: number, name: string, item: { payload?: { unit?: string } }) => [
+                    `${val} ${item?.payload?.unit || ''}`,
+                    name,
+                  ]}
                   contentStyle={{ backgroundColor: '#ffffff', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '12px' }}
                 />
                 <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
-                <Bar dataKey="Current" fill="#2563eb" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="Reorder" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="Current" fill="#2563eb" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                <Bar dataKey="Reorder" fill="#f59e0b" radius={[4, 4, 0, 0]} isAnimationActive={false} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -225,9 +258,11 @@ export const DashboardView: React.FC<{ onNavigate: (tab: any) => void }> = ({ on
               <h3 className="text-sm font-bold text-slate-900">Production Output vs Target</h3>
               <p className="text-xs text-slate-500">Expected (200 pkts) vs Actual Good Packets</p>
             </div>
-            <button onClick={() => onNavigate('production')} className="text-xs font-semibold text-blue-600 hover:underline">
-              BOM & Costing &rarr;
-            </button>
+            {canViewProduction && (
+              <button onClick={() => onNavigate('production')} className="text-xs font-semibold text-blue-600 hover:underline">
+                BOM &amp; Costing &rarr;
+              </button>
+            )}
           </div>
           <div className="h-64 w-full">
             {productionChartData.length > 0 ? (
@@ -239,21 +274,23 @@ export const DashboardView: React.FC<{ onNavigate: (tab: any) => void }> = ({ on
                     contentStyle={{ backgroundColor: '#ffffff', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '12px' }}
                   />
                   <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
-                  <Bar dataKey="Expected" fill="#94a3b8" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="Output" fill="#10b981" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="Damaged" fill="#ef4444" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="Expected" fill="#94a3b8" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                  <Bar dataKey="Output" fill="#10b981" radius={[4, 4, 0, 0]} isAnimationActive={false} />
+                  <Bar dataKey="Damaged" fill="#ef4444" radius={[4, 4, 0, 0]} isAnimationActive={false} />
                 </BarChart>
               </ResponsiveContainer>
             ) : (
               <div className="h-full flex flex-col items-center justify-center text-slate-400">
                 <Boxes className="w-8 h-8 stroke-1 mb-2" />
                 <p className="text-xs">No production runs recorded yet.</p>
-                <button
-                  onClick={() => onNavigate('production')}
-                  className="mt-2 text-xs text-blue-600 font-semibold hover:underline"
-                >
-                  Post First Production Run
-                </button>
+                {canViewProduction && (
+                  <button
+                    onClick={() => onNavigate('production')}
+                    className="mt-2 text-xs text-blue-600 font-semibold hover:underline"
+                  >
+                    Post First Production Run
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -267,9 +304,11 @@ export const DashboardView: React.FC<{ onNavigate: (tab: any) => void }> = ({ on
             <h3 className="text-sm font-bold text-slate-900">Recent Sales Orders</h3>
             <p className="text-xs text-slate-500">Intra-State (TN) and Interstate (KA) Dispatch Queue</p>
           </div>
-          <button onClick={() => onNavigate('sales')} className="text-xs font-semibold text-blue-600 hover:underline">
-            View All ({salesOrders.length}) &rarr;
-          </button>
+          {canViewSales && (
+            <button onClick={() => onNavigate('sales')} className="text-xs font-semibold text-blue-600 hover:underline">
+              View All ({visibleOrders.length}) &rarr;
+            </button>
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -282,18 +321,18 @@ export const DashboardView: React.FC<{ onNavigate: (tab: any) => void }> = ({ on
                 <th className="px-4 py-3">Packets</th>
                 <th className="px-4 py-3">Total (₹)</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Action</th>
+                {canViewSales && <th className="px-4 py-3 text-right">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {salesOrders.length === 0 ? (
+              {visibleOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
-                    No orders submitted yet. Click "Run Benchmark" or go to Sales & Orders to place an order.
+                  <td colSpan={canViewSales ? 7 : 6} className="px-4 py-8 text-center text-slate-400">
+                    No orders submitted yet. Click &quot;Run Benchmark&quot; or go to Sales &amp; Orders to place an order.
                   </td>
                 </tr>
               ) : (
-                salesOrders.slice(0, 5).map((order) => (
+                visibleOrders.slice(0, 5).map((order) => (
                   <tr key={order.id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="px-4 py-3 font-semibold text-slate-900">{order.orderNumber}</td>
                     <td className="px-4 py-3 font-medium">{order.customerName}</td>
@@ -319,14 +358,16 @@ export const DashboardView: React.FC<{ onNavigate: (tab: any) => void }> = ({ on
                         {order.status}
                       </Badge>
                     </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        onClick={() => onNavigate('sales')}
-                        className="text-xs text-blue-600 hover:text-blue-800 font-semibold"
-                      >
-                        Inspect
-                      </button>
-                    </td>
+                    {canViewSales && (
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          onClick={() => onNavigate('sales')}
+                          className="text-xs text-blue-600 hover:text-blue-800 font-semibold"
+                        >
+                          Inspect
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))
               )}

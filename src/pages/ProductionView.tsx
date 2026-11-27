@@ -48,13 +48,17 @@ export const ProductionView: React.FC = () => {
   const [powerCost, setPowerCost] = useState(600);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
+  const canPostProduction = Boolean(
+    currentUser && ['PRODUCTION', 'ADMIN', 'OWNER'].includes(currentUser.role)
+  );
+
   const product = products[0];
 
-  const handlePostRun = (e: React.FormEvent) => {
+  const handlePostRun = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!product) return;
 
-    const res = recordProductionRun({
+    const res = await recordProductionRun({
       productId: product.id,
       actualGoodOutput: actualOutput,
       damagedPouches,
@@ -89,13 +93,15 @@ export const ProductionView: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => setIsModalOpen(true)}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Record Production Run</span>
-        </button>
+        {canPostProduction && (
+          <button
+            onClick={() => setIsModalOpen(true)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Record Production Run</span>
+          </button>
+        )}
       </div>
 
       {feedback && (
