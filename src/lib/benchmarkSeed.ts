@@ -19,12 +19,12 @@ export const BENCHMARK_USERS: UserProfile[] = [
 ];
 
 export const DEMO_USER_PASSWORDS: Record<string, string> = {
-  'admin@factoryflow.in': 'factory123',
-  'salesman.a@factoryflow.in': 'factory123',
-  'salesman.b@factoryflow.in': 'factory123',
-  'production@factoryflow.in': 'factory123',
-  'auditor@factoryflow.in': 'factory123',
-  'owner@factoryflow.in': 'factory123',
+  'admin@factoryflow.in': 'Anumanth@2026',
+  'salesman.a@factoryflow.in': 'Anumanth@2026',
+  'salesman.b@factoryflow.in': 'Anumanth@2026',
+  'production@factoryflow.in': 'Anumanth@2026',
+  'auditor@factoryflow.in': 'Anumanth@2026',
+  'owner@factoryflow.in': 'Anumanth@2026',
 };
 
 export const BENCHMARK_CUSTOMERS: Customer[] = [

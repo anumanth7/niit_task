@@ -6,23 +6,33 @@ const { Pool, types } = pg;
 // Keep PostgreSQL DATE (OID 1082) as YYYY-MM-DD strings without local timezone shift
 types.setTypeParser(1082, (val) => val);
 
-if (!process.env.DATABASE_URL) {
-  throw new Error('DATABASE_URL environment variable is required');
+export const hasDatabaseUrl = Boolean(
+  process.env.DATABASE_URL &&
+  !process.env.DATABASE_URL.includes('[YOUR-DATABASE-PASSWORD]')
+);
+
+export const pool = hasDatabaseUrl
+  ? new Pool({
+      connectionString: process.env.DATABASE_URL,
+      max: 10,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 10000,
+      ssl: { rejectUnauthorized: false },
+    })
+  : null;
+
+if (pool) {
+  pool.on('error', (err) => {
+    console.error('Unexpected PostgreSQL pool error:', err.message);
+  });
+} else {
+  console.log('[FactoryFlow Backend] Running in Local In-Memory Simulation Mode (No DATABASE_URL configured).');
 }
 
-export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  max: 10,
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000,
-  ssl: { rejectUnauthorized: false },
-});
-
-pool.on('error', (err) => {
-  console.error('Unexpected PostgreSQL pool error:', err.message);
-});
-
 export async function withTx(fn) {
+  if (!pool) {
+    throw new Error('PostgreSQL database not configured');
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');

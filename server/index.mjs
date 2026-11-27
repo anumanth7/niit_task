@@ -9,6 +9,13 @@ import {
   resetDatabaseToOpening,
 } from './seed.mjs';
 import { fetchAppState } from './stateMapper.mjs';
+import {
+  getInMemoryState,
+  resetInMemoryState,
+  recordPurchaseInMemory,
+  addStockManuallyInMemory,
+  runFullBenchmarkInMemory,
+} from './inMemoryStore.mjs';
 
 const app = express();
 app.use(cors());
@@ -39,6 +46,9 @@ async function nextSequenceNumber(client, table, column, prefix) {
 
 // Health check
 app.get('/api/health', async (_req, res) => {
+  if (!pool) {
+    return res.json({ ok: true, database: 'in-memory simulation' });
+  }
   try {
     await pool.query('SELECT 1');
     res.json({ ok: true, database: 'postgresql' });
@@ -55,6 +65,20 @@ app.post('/api/auth/login', async (req, res) => {
 
     if (!email || !password) {
       return res.status(400).json({ success: false, message: 'Email and password are required.' });
+    }
+
+    if (!pool) {
+      const inMem = getInMemoryState();
+      const found = inMem.allUsers.find((u) => u.email.toLowerCase() === email);
+      if (!found || !verifyPassword(password, '')) {
+        return res.status(401).json({
+          success: false,
+          message: 'Invalid email or password. Please check your credentials.',
+        });
+      }
+      const user = { ...found };
+      const token = signToken(user);
+      return res.json({ success: true, token, user });
     }
 
     const { rows } = await pool.query(
@@ -85,6 +109,9 @@ app.post('/api/auth/login', async (req, res) => {
 });
 
 app.get('/api/auth/me', requireAuth, async (req, res) => {
+  if (!pool) {
+    return res.json({ success: true, user: req.user });
+  }
   try {
     const { rows } = await pool.query(
       'SELECT id, email, full_name, role, phone FROM profiles WHERE id = $1',
@@ -109,8 +136,11 @@ app.get('/api/auth/me', requireAuth, async (req, res) => {
   }
 });
 
-// Bootstrap full state from PostgreSQL
+// Bootstrap full state from PostgreSQL or In-Memory
 app.get('/api/state', requireAuth, async (req, res) => {
+  if (!pool) {
+    return res.json({ success: true, state: getInMemoryState(req.user) });
+  }
   try {
     const state = await fetchAppState(req.user);
     res.json({ success: true, state });
@@ -121,6 +151,14 @@ app.get('/api/state', requireAuth, async (req, res) => {
 
 // 1A. Record Purchase Receipt
 app.post('/api/purchases', requireAuth, requireRole('ADMIN', 'PRODUCTION', 'OWNER'), async (req, res) => {
+  if (!pool) {
+    try {
+      const result = recordPurchaseInMemory(req.body, req.user);
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+  }
   try {
     const { supplierId, itemType, rawMaterialId, itemId, quantity, unitRate, purchaseNumber } = req.body || {};
     const targetId = itemId || rawMaterialId;
@@ -188,6 +226,14 @@ app.post('/api/purchases', requireAuth, requireRole('ADMIN', 'PRODUCTION', 'OWNE
 
 // 1B. Manual Stock Addition
 app.post('/api/stock/manual', requireAuth, requireRole('ADMIN', 'PRODUCTION', 'OWNER'), async (req, res) => {
+  if (!pool) {
+    try {
+      const result = addStockManuallyInMemory(req.body, req.user);
+      return res.json({ success: true, ...result });
+    } catch (err) {
+      return res.status(400).json({ success: false, message: err.message });
+    }
+  }
   try {
     const { itemType, itemId, quantity, unitRate, reason } = req.body || {};
     const qty = Number(quantity);
@@ -545,6 +591,14 @@ app.post('/api/payments', requireAuth, requireRole('ADMIN', 'OWNER'), async (req
 
 // 7A. Reset to Benchmark Opening Stock
 app.post('/api/benchmark/reset', requireAuth, async (req, res) => {
+  if (!pool) {
+    resetInMemoryState();
+    return res.json({
+      success: true,
+      message: 'Reset to opening benchmark state.',
+      state: getInMemoryState(req.user),
+    });
+  }
   try {
     const state = await withTx(async (client) => {
       await resetDatabaseToOpening(
@@ -562,6 +616,10 @@ app.post('/api/benchmark/reset', requireAuth, async (req, res) => {
 
 // 7B. Execute Complete Section 5 Benchmark (Steps 1 through 9 in PostgreSQL)
 app.post('/api/benchmark/run', requireAuth, async (req, res) => {
+  if (!pool) {
+    const result = runFullBenchmarkInMemory(req.user);
+    return res.json({ success: true, ...result });
+  }
   try {
     const result = await withTx(async (client) => {
       await resetDatabaseToOpening(client, req.user.id, 'Initialized Opening Stock for Section 5 Benchmark');

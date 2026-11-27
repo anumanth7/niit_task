@@ -223,6 +223,10 @@ export async function resetDatabaseToOpening(client, performedById = SEED_IDS.us
 }
 
 export async function ensureDatabaseReadyAndSeeded() {
+  if (!pool) {
+    console.log('[FactoryFlow Backend] In-Memory state ready.');
+    return;
+  }
   await runMigrationsIfNeeded();
   await withTx(async (client) => {
     await seedUsersAndMaster(client);
